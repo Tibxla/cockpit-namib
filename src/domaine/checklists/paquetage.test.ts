@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import {
   INVENTAIRE_DEMO, SORTIE_DEMO, paquetageRequis, verifierPaquetage,
-  type ArticleId, type Inventaire, type Sortie,
+  type ArticleId, type Inventaire, type Sortie, type StockArticle,
 } from './index'
 
 const trip: Sortie = { dureeHeures: 8, difficulte: 'facile', mode: 'à pied', temperatureMax: 30 }
@@ -17,7 +17,27 @@ function verify(changes: Inventaire = {}, sortie = trip) {
   return verifierPaquetage(sortie, { ...ready, ...changes })
 }
 
+function rechargeableDevices(chargePourcent: number): Inventaire {
+  const devices: Partial<Record<ArticleId, StockArticle>> = {}
+  for (const id of ['radio', 'satellite', 'gps', 'frontale'] as const) {
+    devices[id] = { ...ready[id]!, chargePourcent, cableCompatible: true }
+  }
+  return devices
+}
+
 describe('Dimensionnement du paquetage', () => {
+  it('couvre les 120 h du raid avec trois balises scellées de 48 h en relais', () => {
+    const raid = { ...trip, dureeHeures: 96 }
+    const plan = paquetageRequis(raid)
+    expect(plan.find(item => item.id === 'balise')?.quantite).toBe(3)
+    const stock: Partial<Record<ArticleId, StockArticle>> = {}
+    for (const item of plan) {
+      stock[item.id] = { ...ready[item.id], quantite: item.quantite, cableCompatible: true }
+    }
+    expect(verify(stock, raid).pret).toBe(true)
+    expect(verify({ ...stock, balise: { ...stock.balise!, chargePourcent: 80 } }, raid).pret).toBe(false)
+    expect(verify({ ...stock, balise: { quantite: 1, chargePourcent: 100, autonomiePleineHeures: 120 } }, raid).pret).toBe(true)
+  })
   it('couvre les six catégories et garde les moyens de secours sur l’explorateur', () => {
     const plan = paquetageRequis(SORTIE_DEMO)
     expect(new Set(plan.map(i => i.categorie))).toEqual(new Set(['eau', 'vivres', 'communication', 'sécurité', 'technique', 'énergie']))
@@ -57,6 +77,23 @@ describe('Dimensionnement du paquetage', () => {
 })
 
 describe('Vérification avant départ', () => {
+  it('accepte une seule batterie de 192 Wh utiles pour les 174 Wh nécessaires en sortie de 24 h', () => {
+    const sortie = { ...trip, dureeHeures: 24 }
+    expect(required('batterie', sortie)?.quantite).toBe(6)
+    const stock = { ...rechargeableDevices(100), eau: { quantite: 19 }, rations: { quantite: 6 } }
+    const batterie = { quantite: 1, chargePourcent: 100, autonomiePleineHeures: 24 }
+    expect(verify({ ...stock, batterie }, sortie).pret).toBe(true)
+    expect(verify({ ...stock, batterie: { ...batterie, autonomiePleineHeures: 20 } }, sortie).pret).toBe(false)
+  })
+  it('refuse une sortie de 2 h si les quatre appareils à 1 % épuisent la batterie trop vite', () => {
+    const devices = rechargeableDevices(1)
+    const short = { ...trip, dureeHeures: 2 }
+    // La batterie contient 32 Wh utiles mais ne peut en transférer que 24 en 3 h.
+    const result = verify(devices, short)
+    expect(result.pret).toBe(false)
+    expect(result.manques).toContainEqual(expect.objectContaining({ articleId: 'batterie', motif: 'autonomie' }))
+    expect(verify({ ...devices, batterie: { ...ready.batterie!, quantite: 2 } }, short).pret).toBe(true)
+  })
   it('valide un paquetage complet et chargé', () => {
     expect(verify()).toEqual({ pret: true, manques: [] })
   })

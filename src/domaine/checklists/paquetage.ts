@@ -62,8 +62,8 @@ const DEVICES = [
   { id: 'satellite', hours: 16, watts: 3 },
   { id: 'gps', hours: 18, watts: 2 },
   { id: 'frontale', hours: 12, watts: 2 },
-  { id: 'balise', hours: 48, watts: 0 },
 ] as const
+const BEACON_HOURS = 48
 
 // Une batterie de référence délivre 10 W pendant 4 h, avec 80 % de rendement de transfert.
 const BANK_WATTS = 10
@@ -94,13 +94,14 @@ export function paquetageRequis(trip: Sortie): readonly ArticleRequis[] {
   const heat = (trip.temperatureMax ?? 35) >= 35 ? 0.25 : 0
   const effort = { facile: 0, moyenne: 0.125, difficile: 0.25 }[trip.difficulte]
   const water = trip.dureeHeures * (0.75 + effort + heat) + (withMule ? 2 : 1)
+  const hours = requiredHours(trip)
   const supplies = [
     article('eau', Math.ceil(water * 2) / 2),
     article('rations', Math.ceil(trip.dureeHeures / 4), carrier),
     ...DEVICES.map(device => article(device.id)),
+    article('balise', Math.ceil(hours / BEACON_HOURS)),
     article('secours'), article('couverture'), article('pochette', 1, carrier),
   ]
-  const hours = requiredHours(trip)
   const nominalWh = DEVICES.reduce((sum, device) => sum + Math.max(0, hours - device.hours) * device.watts, 0)
   if (nominalWh > 0) supplies.push(article('batterie', Math.ceil(nominalWh / nominalBankWh), carrier))
   return supplies
@@ -132,10 +133,14 @@ export function verifierPaquetage(trip: Sortie, inventory: Inventaire): Verifica
     }
   }
   for (const item of requirements) {
-    if (item.id !== 'batterie') checkQuantity(item)
+    if (item.id !== 'batterie') checkQuantity(item.id === 'balise' ? article('balise') : item)
   }
 
   const hours = requiredHours(trip)
+  const beaconCount = quantity(inventory.balise, 'balise')
+  if (inventory.balise && beaconCount > 0 && beaconCount * (remainingHours(inventory.balise) ?? 0) < hours) {
+    manques.push({ articleId: 'balise', motif: 'autonomie', gravite: 'bloquant', message: 'Balises de détresse : autonomie cumulée insuffisante.' })
+  }
   const deficits: { id: ArticleId; watts: number; hours: number; cable: boolean; discharged: boolean }[] = []
   for (const device of DEVICES) {
     const stock = inventory[device.id]
@@ -154,26 +159,27 @@ export function verifierPaquetage(trip: Sortie, inventory: Inventaire): Verifica
   // Tous les appareils puisent dans la même réserve. Pour plusieurs batteries
   // déclarées sur une ligne, renseigner la charge et l’autonomie minimales par unité.
   const neededWh = deficits.reduce((sum, device) => sum + device.hours * device.watts, 0)
-  const plannedBanks = requirements.find(item => item.id === 'batterie')?.quantite ?? 0
   const bankCount = quantity(inventory.batterie, 'batterie')
   const bankHours = inventory.batterie ? remainingHours(inventory.batterie) : undefined
-  const availableWh = bankCount * (bankHours ?? 0) * BANK_WATTS * EFFICIENCY
-  const banksNeeded = Math.max(plannedBanks, Number(neededWh > 0))
-  if (banksNeeded > 0) {
-    checkQuantity(article('batterie', banksNeeded))
-    if (bankCount > 0 && (bankHours === undefined || availableWh <= 0 || availableWh < neededWh)) {
-      manques.push({ articleId: 'batterie', motif: 'autonomie', gravite: 'bloquant', message: 'Batterie externe : vérifier la réserve de charge.' })
+  // Batteries identiques en parallèle, débit partageable entre les appareils câblés.
+  // En répartissant le déficit de chaque appareil uniformément sur la sortie,
+  // sa charge décroît jusqu’au retour sans s’épuiser avant. Cette répartition
+  // est possible si la somme des déficits tient dans l’énergie livrable à temps.
+  const availableWh = bankCount * Math.min(bankHours ?? 0, hours) * BANK_WATTS * EFFICIENCY
+  if (neededWh > 0) {
+    checkQuantity(article('batterie'))
+    if (bankCount > 0 && availableWh < neededWh) {
+      manques.push({ articleId: 'batterie', motif: 'autonomie', gravite: 'bloquant', message: 'Batterie externe : recharge insuffisante avant le retour.' })
     }
   }
   for (const device of deficits) {
     const label = SUPPLIES[device.id][0]
-    const rechargeable = device.watts > 0
-    const covered = rechargeable && !device.discharged && device.cable && availableWh >= neededWh
+    const covered = !device.discharged && device.cable && availableWh >= neededWh
     manques.push({
       articleId: device.id, motif: 'autonomie', gravite: covered ? 'conseillé' : 'bloquant',
       message: covered ? `${label} : prévoir une recharge en sortie.` : `${label} : autonomie insuffisante.`,
     })
-    if (rechargeable && !device.cable) {
+    if (!device.cable) {
       manques.push({ articleId: device.id, motif: 'connectique', gravite: 'bloquant', message: `${label} : prendre le câble compatible.` })
     }
   }

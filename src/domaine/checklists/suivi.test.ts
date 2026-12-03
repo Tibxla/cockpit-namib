@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import { stockageMemoire } from '../ports'
 import {
-  PROTOCOLES, avancement, chargerEtat, cocherTache, creerEtat, decocherTache,
+  PROTOCOLES, appliquerOperation, avancement, chargerEtat, cocherTache, creerEtat, decocherTache,
   protocolesDus, resumerProtocoles, sauverEtat, type Protocole,
 } from './index'
 
@@ -31,8 +31,8 @@ describe('Catalogue et avancement', () => {
   it('horodate la coche sans modifier l’état initial', () => {
     const initial = creerEtat()
     const next = cocherTache(initial, daily, 'pouls', sunday)
-    expect(initial.coches).toEqual([])
-    expect(next.coches).toEqual([{ protocoleId: daily.id, tacheId: 'pouls', instant: sunday }])
+    expect(avancement(daily, initial, sunday).faites).toBe(0)
+    expect(avancement(daily, next, sunday - 1).faites).toBe(0)
     expect(avancement(daily, next)).toEqual({
       faites: 1, total: 3, pourcentage: 33, realise: false, critiquesRestantes: [daily.taches[1]],
     })
@@ -41,7 +41,8 @@ describe('Catalogue et avancement', () => {
     const state = cocherTache(creerEtat(), daily, 'pouls', monday)
     const again = cocherTache(state, daily, 'pouls', monday + 1)
     expect(again).not.toBe(state)
-    expect(again.coches).toEqual(state.coches)
+    expect(avancement(daily, again, monday).faites).toBe(1)
+    expect(avancement(daily, again).faites).toBe(1)
   })
   it('exige aussi la tâche non critique pour déclarer le protocole réalisé', () => {
     const state = decocherTache(complete(daily, sunday), daily, 'sommeil', sunday)
@@ -58,8 +59,8 @@ describe('Catalogue et avancement', () => {
   it('refuse une tâche inconnue', () => {
     expect(() => cocherTache(creerEtat(), daily, 'introuvable', monday)).toThrow(RangeError)
   })
-  it('refuse une modification antidatée', () => {
-    expect(() => decocherTache(creerEtat(monday), daily, 'pouls', sunday)).toThrow(RangeError)
+  it('refuse un horodatage invalide', () => {
+    expect(() => decocherTache(creerEtat(monday), daily, 'pouls', NaN)).toThrow(RangeError)
   })
   it('n’affiche pas une coche postérieure à la consultation', () => {
     expect(avancement(daily, complete(daily, sunday), sunday - 1).faites).toBe(0)
@@ -102,6 +103,65 @@ describe('Échéances du camp', () => {
 })
 
 describe('Persistance locale du suivi', () => {
+  it('conserve les deux coches de deux vues ouvertes sur le même bilan', () => {
+    const storage = stockageMemoire()
+    const first = chargerEtat(storage)
+    const second = chargerEtat(storage)
+    expect(avancement(daily, first, monday).faites).toBe(0)
+    expect(avancement(daily, second, monday).faites).toBe(0)
+    appliquerOperation(storage, 'cocher', daily, 'pouls', monday)
+    const updated = appliquerOperation(storage, 'cocher', daily, 'symptomes', monday)
+    expect(updated).toEqual(chargerEtat(storage))
+    expect(avancement(daily, chargerEtat(storage)).critiquesRestantes).toEqual([])
+  })
+  it('préserve une décoche critique quand une autre vue valide le sommeil', () => {
+    const storage = stockageMemoire()
+    sauverEtat(storage, cocherTache(creerEtat(), daily, 'pouls', monday))
+    const first = chargerEtat(storage)
+    const second = chargerEtat(storage)
+    expect(avancement(daily, first).faites).toBe(1)
+    expect(avancement(daily, second).faites).toBe(1)
+    appliquerOperation(storage, 'décocher', daily, 'pouls', monday)
+    appliquerOperation(storage, 'cocher', daily, 'sommeil', monday)
+    expect(avancement(daily, chargerEtat(storage))).toMatchObject({
+      faites: 1, critiquesRestantes: daily.taches.filter(t => t.critique),
+    })
+  })
+  it('applique les actions dans leur ordre de saisie après une remise de 08 h à 07 h 59', () => {
+    const eight = Date.parse('2026-12-07T08:00:00+02:00')
+    const earlier = eight - 60_000
+    const storage = stockageMemoire()
+    sauverEtat(storage, cocherTache(creerEtat(), daily, 'pouls', eight))
+    const reopened = chargerEtat(storage)
+    const updated = cocherTache(reopened, weekly, 'surface', earlier)
+    const undone = decocherTache(updated, daily, 'pouls', earlier)
+    sauverEtat(storage, undone)
+    const restored = chargerEtat(storage)
+    expect(avancement(weekly, restored).faites).toBe(1)
+    expect(avancement(daily, restored, eight).faites).toBe(0)
+    expect(restored.actualiseLe).toBe(earlier)
+  })
+  it('attribue la coche au jour et à la semaine du camp après un recul à travers minuit', () => {
+    const storage = stockageMemoire()
+    sauverEtat(storage, cocherTache(creerEtat(), daily, 'pouls', monday))
+    const yesterday = cocherTache(chargerEtat(storage), daily, 'symptomes', sunday)
+    sauverEtat(storage, cocherTache(yesterday, weekly, 'surface', sunday))
+    const restored = chargerEtat(storage)
+    expect(avancement(daily, restored, sunday).critiquesRestantes).toEqual([daily.taches[0]])
+    expect(avancement(daily, restored, monday).critiquesRestantes).toEqual([daily.taches[1]])
+    expect(avancement(weekly, restored, sunday).faites).toBe(1)
+    expect(avancement(weekly, restored, monday).faites).toBe(0)
+  })
+  it('restitue le bilan de 08 h 05 après une décoche à 08 h 10 et un rechargement', () => {
+    const eight = Date.parse('2026-12-07T08:00:00+02:00')
+    const minute = 60_000
+    const storage = stockageMemoire()
+    sauverEtat(storage, decocherTache(complete(daily, eight), daily, 'pouls', eight + 10 * minute))
+    const restored = chargerEtat(storage)
+    expect(avancement(daily, restored, eight + 5 * minute).realise).toBe(true)
+    expect(avancement(daily, restored, eight + 10 * minute).critiquesRestantes).toEqual([daily.taches[0]])
+    expect(protocolesDus(restored, eight + 5 * minute)).not.toContain(daily)
+  })
   it('repart à vide en l’absence de sauvegarde', () => {
     expect(chargerEtat(stockageMemoire())).toEqual(creerEtat())
   })
@@ -121,8 +181,20 @@ describe('Persistance locale du suivi', () => {
   })
   it('préserve les autres clés du stockage', () => {
     const storage = stockageMemoire()
-    storage.ecrire('namib.checklists.v2', 'à conserver')
+    storage.ecrire('namib.cockpit', 'à conserver')
     sauverEtat(storage, creerEtat())
-    expect(storage.lire('namib.checklists.v2')).toBe('à conserver')
+    expect(storage.lire('namib.cockpit')).toBe('à conserver')
+  })
+  it('reprend les coches v1 et conserve la décoche suivante dans la nouvelle sauvegarde', () => {
+    const storage = stockageMemoire()
+    storage.ecrire('namib.checklists.v1', JSON.stringify({
+      debutSuivi: sunday, actualiseLe: monday,
+      coches: [{ protocoleId: daily.id, tacheId: 'pouls', instant: monday }],
+    }))
+    const legacy = chargerEtat(storage)
+    expect(avancement(daily, legacy).faites).toBe(1)
+    sauverEtat(storage, decocherTache(legacy, daily, 'pouls', monday + 1))
+    expect(avancement(daily, chargerEtat(storage), monday).faites).toBe(1)
+    expect(avancement(daily, chargerEtat(storage)).faites).toBe(0)
   })
 })

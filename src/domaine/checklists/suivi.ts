@@ -1,15 +1,16 @@
 import { PROTOCOLES, type Protocole, type Tache } from './protocoles'
 
-interface Coche {
+export interface OperationTache {
   readonly protocoleId: string
   readonly tacheId: string
   readonly instant: number
+  readonly cochee: boolean
 }
 
 export interface EtatChecklists {
   readonly debutSuivi: number | null
   readonly actualiseLe: number | null
-  readonly coches: readonly Coche[]
+  readonly operations: readonly OperationTache[]
 }
 
 export interface Avancement {
@@ -26,7 +27,7 @@ export function instantValide(value: unknown): value is number {
 
 export function creerEtat(maintenant?: number): EtatChecklists {
   if (maintenant !== undefined && !instantValide(maintenant)) throw new RangeError('Horodatage invalide.')
-  return { debutSuivi: maintenant ?? null, actualiseLe: maintenant ?? null, coches: [] }
+  return { debutSuivi: maintenant ?? null, actualiseLe: maintenant ?? null, operations: [] }
 }
 
 const DAY = 86_400_000
@@ -39,36 +40,29 @@ function period(protocol: Protocole, time: number): number {
   return 0
 }
 
-function checkInput(state: EtatChecklists, protocol: Protocole, taskId: string, time: number) {
-  if (!instantValide(time) || (state.actualiseLe !== null && time < state.actualiseLe)) {
-    throw new RangeError('L’horodatage doit suivre la dernière modification.')
-  }
+function setTask(state: EtatChecklists, protocol: Protocole, taskId: string, time: number, checked: boolean): EtatChecklists {
+  if (!instantValide(time)) throw new RangeError('Horodatage invalide.')
   if (!protocol.taches.some(task => task.id === taskId)) throw new RangeError('Tâche inconnue.')
-}
-
-function matches(check: Coche, protocol: Protocole, taskId: string, cycle: number) {
-  return check.protocoleId === protocol.id && check.tacheId === taskId && period(protocol, check.instant) === cycle
+  const operation = { protocoleId: protocol.id, tacheId: taskId, instant: time, cochee: checked }
+  const debutSuivi = Math.min(state.debutSuivi ?? time, time)
+  return { debutSuivi, actualiseLe: time, operations: [...state.operations, operation] }
 }
 
 export function cocherTache(state: EtatChecklists, protocol: Protocole, taskId: string, time: number): EtatChecklists {
-  checkInput(state, protocol, taskId, time)
-  const cycle = period(protocol, time)
-  const exists = state.coches.some(check => matches(check, protocol, taskId, cycle))
-  const coches = exists ? state.coches : [...state.coches, { protocoleId: protocol.id, tacheId: taskId, instant: time }]
-  return { debutSuivi: state.debutSuivi ?? time, actualiseLe: time, coches }
+  return setTask(state, protocol, taskId, time, true)
 }
 
 export function decocherTache(state: EtatChecklists, protocol: Protocole, taskId: string, time: number): EtatChecklists {
-  checkInput(state, protocol, taskId, time)
-  const cycle = period(protocol, time)
-  const coches = state.coches.filter(check => !matches(check, protocol, taskId, cycle))
-  return { debutSuivi: state.debutSuivi ?? time, actualiseLe: time, coches }
+  return setTask(state, protocol, taskId, time, false)
 }
 
 function progress(protocol: Protocole, state: EtatChecklists, cycle: number, time: number): Avancement {
-  const checked = new Set(state.coches.filter(check =>
-    check.protocoleId === protocol.id && check.instant <= time && period(protocol, check.instant) === cycle,
-  ).map(check => check.tacheId))
+  const checked = new Set<string>()
+  for (const op of state.operations) {
+    if (op.protocoleId !== protocol.id || op.instant > time || period(protocol, op.instant) !== cycle) continue
+    if (op.cochee) checked.add(op.tacheId)
+    else checked.delete(op.tacheId)
+  }
   const remaining = protocol.taches.filter(task => !checked.has(task.id))
   const total = protocol.taches.length
   const faites = total - remaining.length
