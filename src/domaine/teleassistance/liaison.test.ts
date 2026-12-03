@@ -2,7 +2,7 @@ import { describe, expect, it, vi } from 'vitest'
 import { horlogeFixe as clock, stockageMemoire } from '../ports'
 import {
   creerEtatQG, creerLiaisonQG, etatVuParQG, evaluerRapatriement, evaluerVigilance,
-  ouvrirSollicitation, repondreSollicitation, type Channel, type Message, type StatePayload,
+  ouvrirSollicitation, prochaineSollicitation, repondreSollicitation, type Channel, type Message, type StatePayload,
 } from './index'
 
 type Listener = Parameters<Channel['addEventListener']>[1]
@@ -24,10 +24,10 @@ const nominal: StatePayload = {
   position: { latitude: -24, longitude: 15 }, alerts: ['Chaleur au camp.'],
 }
 
-function stations(sharedStorage = false) {
+function stations(sharedStorage = false, sentAt = 0) {
   const channels = channelPair()
   const storage = stockageMemoire()
-  const explorer = creerLiaisonQG({ canal: channels.explorer, stockage: storage, horloge: clock(0) })
+  const explorer = creerLiaisonQG({ canal: channels.explorer, stockage: storage, horloge: clock(sentAt) })
   const qg = creerLiaisonQG({ canal: channels.qg, stockage: sharedStorage ? storage : stockageMemoire(),
     horloge: clock(900_001), role: 'qg' })
   return { channels, storage, explorer, qg }
@@ -45,7 +45,7 @@ describe('Liaison entre l’explorateur et le QG', () => {
     expect(received).toHaveBeenCalledWith(message)
     expect(JSON.parse(qg.exporterJournal())).toEqual([message, ack, order])
     expect(explorer.journal()).toEqual(qg.journal())
-    expect(etatVuParQG(qg.journal(), clock(900_001)).state).toEqual(nominal)
+    expect(etatVuParQG(qg.journal(), clock(900_001), 0).state).toEqual(nominal)
   })
 
   it('retrouve l’état à l’ouverture tardive du QG, même après fermeture de l’explorateur', () => {
@@ -113,8 +113,8 @@ describe('Vue du QG', () => {
     const { explorer, qg } = stations()
     const message = explorer.emettre(nominal)
     qg.emettre({ type: 'accuse', messageId: message.id })
-    expect(etatVuParQG(qg.journal(), clock(900_000)).alerts).toEqual([])
-    expect(etatVuParQG(qg.journal(), clock(900_001))).toMatchObject({
+    expect(etatVuParQG(qg.journal(), clock(900_000), 0).alerts).toEqual([])
+    expect(etatVuParQG(qg.journal(), clock(900_001), 0)).toMatchObject({
       lastMessageAgeMs: 900_001, vigilance: nominal.vigilance,
       alerts: ['Explorateur silencieux depuis plus de quinze minutes.'],
     })
@@ -129,17 +129,17 @@ describe('Vue du QG', () => {
     const { explorer } = stations()
     const initial = explorer.emettre(nominal)
     const later = { ...explorer.emettre({ type: 'alerte', text: 'Vent fort.' }), at: 200 }
-    expect(etatVuParQG([later, initial], clock(500))).toMatchObject({ state: nominal, lastMessageAgeMs: 300 })
-    expect(etatVuParQG([later, initial], clock(100)).lastMessageAgeMs).toBe(100)
+    expect(etatVuParQG([later, initial], clock(500), 0)).toMatchObject({ state: nominal, lastMessageAgeMs: 300 })
+    expect(etatVuParQG([later, initial], clock(100), 0).lastMessageAgeMs).toBe(100)
   })
 
   it('détecte une baisse entre deux bilans puis cumule état critique et silence', () => {
     const { explorer, qg } = stations()
     explorer.emettre(nominal)
     explorer.emettre({ ...nominal, vigilance: { score: 90, level: 'bon', trend: 'inconnue' } })
-    expect(etatVuParQG(qg.journal(), clock(0)).alerts).toEqual(['Vigilance en baisse.'])
+    expect(etatVuParQG(qg.journal(), clock(0), 0).alerts).toEqual(['Vigilance en baisse.'])
     explorer.emettre({ ...nominal, vigilance: { score: 25, level: 'critique', trend: 'en baisse' } })
-    expect(etatVuParQG(qg.journal(), clock(900_001)).alerts)
+    expect(etatVuParQG(qg.journal(), clock(900_001), 0).alerts)
       .toEqual(['Vigilance critique.', 'Explorateur silencieux depuis plus de quinze minutes.'])
   })
 })
@@ -155,15 +155,92 @@ it('transmet au QG la baisse de vigilance et l’ordre de rapatriement sur la m�
   now = 120_300
   const initial = evaluerVigilance({ prompts, motion: { steps: [{ start: now - 60_000, end: now, steps: 80 }] } }, horloge)
   sender.emettre(creerEtatQG(initial, nominal.position, []))
-  expect(etatVuParQG(receiver.journal(), horloge).state).toMatchObject({ medianReactionMs: 300, cadencePerMinute: 80 })
+  expect(etatVuParQG(receiver.journal(), horloge, 0).state).toMatchObject({ medianReactionMs: 300, cadencePerMinute: 80 })
   prompts.push(ouvrirSollicitation(clock(180_000)), ouvrirSollicitation(clock(240_000)))
   now = 255_000
   const current = evaluerVigilance({ prompts, history: [initial] }, horloge)
   sender.emettre(creerEtatQG(current, null, ['Vent fort.']))
-  const view = etatVuParQG(receiver.journal(), horloge)
+  const view = etatVuParQG(receiver.journal(), horloge, 0)
   expect(view.alerts).toEqual(['Vigilance en baisse.'])
   expect(view.state).toMatchObject({ activityIndex: null, position: null, alerts: ['Vent fort.'] })
   const order = evaluerRapatriement({ order: { status: 'aucun' }, now, evaluations: [initial, current], campKm: 2, helipadKm: 1 })
   sender.emettre({ type: 'rapatriement', order })
   expect(receiver.journal().at(-1)?.payload).toMatchObject({ type: 'rapatriement', order: { status: 'propose', destination: 'hélisurface' } })
+})
+
+it('date les réactions périmées au QG et rapproche le contrôle à la reprise', () => {
+  const now = 3_600_000
+  const { explorer, qg } = stations(false, now)
+  const prompts = [0, 60_000, 120_000].map(at =>
+    repondreSollicitation(ouvrirSollicitation(clock(at)), clock(at + 300)))
+  const vigilance = evaluerVigilance({ prompts }, clock(now))
+  expect(vigilance).toMatchObject({ level: 'en baisse', reactions: { baselineMs: 300, medianMs: null } })
+  expect(prochaineSollicitation({ level: vigilance.level, lastPromptAt: 120_000 }, clock(now))).toBe(now)
+  const report = creerEtatQG(vigilance, null, [])
+  explorer.emettre(report)
+  expect(etatVuParQG(qg.journal(), clock(now), 0)).toMatchObject({
+    state: { reactionObservedAt: 120_300, activityObservedAt: null, medianReactionMs: null },
+    lastMessageAgeMs: 0, alerts: ['Vigilance en baisse.'],
+  })
+})
+
+it('exige le début de sortie même après réouverture du QG sans premier contact', () => {
+  const { storage, channels, qg } = stations(true)
+  qg.fermer()
+  const startedAt = 30_000
+  const horloge = clock(startedAt + 3_600_000)
+  const reopened = creerLiaisonQG({ canal: channels.qg, stockage: storage, horloge, role: 'qg' })
+  // @ts-expect-error L’ancien appel à deux arguments doit aussi échouer en JavaScript.
+  expect(() => etatVuParQG(reopened.journal(), horloge)).toThrow(RangeError)
+  expect(etatVuParQG(reopened.journal(), horloge, startedAt)).toMatchObject({
+    lastMessageAgeMs: null, alerts: ['Explorateur silencieux depuis plus de quinze minutes.'],
+  })
+})
+
+it.each(['explorateur', 'qg'] as const)('diffuse, notifie et signale une panne du journal côté %s', failingRole => {
+  const channels = channelPair()
+  const faulty = stockageMemoire()
+  const write = faulty.ecrire
+  faulty.ecrire = () => { throw new Error('Quota dépassé.') }
+  const station = (role: 'explorateur' | 'qg', canal: Channel) => creerLiaisonQG({
+    canal, role, horloge: clock(100), stockage: role === failingRole ? faulty : stockageMemoire(),
+  })
+  const explorer = station('explorateur', channels.explorer)
+  const qg = station('qg', channels.qg)
+  const received = vi.fn(), sent = vi.fn()
+  qg.abonner(received)
+  explorer.abonner(sent)
+  const first = explorer.emettre({ type: 'alerte', text: 'Chaleur critique.' })
+  const second = explorer.emettre(nominal)
+  channels.explorer.postMessage(first)
+  expect(received.mock.calls).toEqual([[first], [second]])
+  expect(sent.mock.calls).toEqual([[first], [second]])
+  expect(first.id).not.toBe(second.id)
+  const affected = failingRole === 'qg' ? qg : explorer
+  expect(affected.erreurJournal()?.message).toContain('Quota dépassé')
+  expect(JSON.parse(affected.exporterJournal())).toEqual([first, second])
+  faulty.ecrire = write
+  const third = explorer.emettre(nominal)
+  expect(JSON.parse(faulty.lire('namib.teleassistance.v1.' + failingRole)!)).toEqual([first, second, third])
+})
+
+it('affiche chaque alerte isolée jusqu’à son propre accusé du QG', () => {
+  const { explorer, qg } = stations()
+  const heat = explorer.emettre({ type: 'alerte', text: 'Chaleur critique.' })
+  explorer.emettre({ type: 'alerte', text: 'Vent fort.' })
+  const view = (now: number) => etatVuParQG(qg.journal(), clock(now), 0)
+  expect(view(0)).toMatchObject({ state: null, lastMessageAgeMs: 0, alerts: ['Chaleur critique.', 'Vent fort.'] })
+  qg.emettre({ type: 'accuse', messageId: heat.id })
+  expect(view(0).alerts).toContain('Chaleur critique.')
+  expect(view(900_001).alerts).toEqual(['Vent fort.', 'Explorateur silencieux depuis plus de quinze minutes.'])
+})
+
+it('conserve le contenu émis si la vue modifie l’objet ou une lecture du journal', () => {
+  const { explorer } = stations()
+  const payload = { type: 'alerte', text: 'Chaleur critique.' } as const
+  const emitted = explorer.emettre({ ...payload })
+  if (emitted.payload.type === 'alerte') emitted.payload.text = 'Lecture locale.'
+  const read = explorer.journal()[0]!.payload
+  if (read.type === 'alerte') read.text = 'Autre lecture.'
+  expect(explorer.journal()[0]?.payload).toEqual(payload)
 })

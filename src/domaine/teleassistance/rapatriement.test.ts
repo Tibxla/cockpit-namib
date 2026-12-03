@@ -68,13 +68,13 @@ describe('Rapatriement par la mule', () => {
       .toMatchObject({ status: 'confirme', confirmedBy: 'automatique', destination: 'hélisurface' })
   })
 
-  it('suspend la confirmation automatique quand l’explorateur répond après la proposition', () => {
+  it('clôt la proposition quand l’explorateur répond après la proposition', () => {
     const order = evaluerRapatriement(input)
     const now = input.now + 120_000
-    expect(evaluerRapatriement({ ...input, order, now, lastExplorerResponseAt: now - 1 })).toBe(order)
+    expect(evaluerRapatriement({ ...input, order, now, lastExplorerResponseAt: now - 1 })).toMatchObject({ status: 'annule', at: now - 1 })
     const answer = repondreSollicitation(ouvrirSollicitation(clock(now - 1000)), clock(now - 500))
     const updated = evaluerVigilance({ prompts: [...prompts, answer] }, clock(now))
-    expect(evaluerRapatriement({ ...input, order, now, evaluations: [updated] })).toBe(order)
+    expect(evaluerRapatriement({ ...input, order, now, evaluations: [updated] })).toMatchObject({ status: 'annule', at: now - 500 })
   })
 
   it('annule une proposition et ne la réactive pas au prochain bilan', () => {
@@ -92,4 +92,40 @@ describe('Rapatriement par la mule', () => {
       at: input.now, proposedAt: 0, reason: 'Vigilance critique persistante.' }
     expect(() => transitionRapatriement(arrived, { type: 'annuler' }, input.now)).toThrow(RangeError)
   })
+})
+
+it('clôt la proposition au signe de vie et confirme automatiquement le nouvel incident', () => {
+  const proposed = evaluerRapatriement(input)
+  const answer = repondreSollicitation(ouvrirSollicitation(clock(120_000)), clock(120_300))
+  const history = [...prompts, answer, ouvrirSollicitation(clock(180_000)), ouvrirSollicitation(clock(240_000))]
+  const evaluate = (now: number, order: ReturnOrder) => evaluerRapatriement({
+    ...input, order, now, evaluations: [evaluerVigilance({ prompts: history }, clock(now))],
+  })
+  const recovered = evaluate(120_300, proposed)
+  expect(recovered).toMatchObject({ status: 'annule', at: 120_300 })
+  const next = evaluate(255_000, recovered)
+  expect(next).toMatchObject({ status: 'propose', proposedAt: 255_000 })
+  expect(evaluate(375_000, next)).toMatchObject({ status: 'confirme', confirmedBy: 'automatique' })
+})
+
+it('réarme un ordre annulé seulement après deux nouveaux manqués', () => {
+  const order = transitionRapatriement(evaluerRapatriement(input), { type: 'annuler' }, 80_000)
+  const history = [...prompts, ouvrirSollicitation(clock(120_000)), ouvrirSollicitation(clock(180_000))]
+  const evaluate = (now: number) => evaluerRapatriement({
+    ...input, order, now, evaluations: [...input.evaluations, evaluerVigilance({ prompts: history }, clock(now))],
+  })
+  expect(evaluate(80_001)).toBe(order)
+  expect(evaluate(135_000)).toBe(order)
+  expect(evaluate(195_000)).toMatchObject({ status: 'propose', proposedAt: 195_000 })
+})
+
+it('compte seulement les manqués qui suivent le dernier contact explicite', () => {
+  const history = [0, 1, 2, 3].map(i =>
+    repondreSollicitation(ouvrirSollicitation(clock(i * minute)), clock(i * minute + 300)))
+  history.push(...[4, 5, 6].map(i => ouvrirSollicitation(clock(i * minute))))
+  const evaluate = (now: number) => evaluerRapatriement({
+    ...input, now, lastExplorerResponseAt: 280_000, evaluations: [evaluerVigilance({ prompts: history }, clock(now))],
+  })
+  expect(evaluate(315_000).status).toBe('aucun')
+  expect(evaluate(375_000)).toMatchObject({ status: 'propose', reason: 'Absence de réponse.' })
 })

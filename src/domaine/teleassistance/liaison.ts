@@ -1,6 +1,6 @@
 import type { Horloge, Stockage } from '../ports'
 import { isMessage, type Message, type Payload, type StatePayload } from './messages'
-import type { Actor } from './return'
+import type { Actor } from './rapatriement'
 
 type Listener = (event: { data: unknown }) => void
 export interface Channel {
@@ -22,8 +22,15 @@ function chronological(a: Message, b: Message): number {
 }
 
 export function creerLiaisonQG({ canal, stockage, horloge, role = 'explorateur' }: LinkOptions) {
-  function read(role: Actor): Message[] {
-    const json = stockage.lire(key(role))
+  let local: Message[] = []
+  let journalError: Error | null = null
+  function report(error: unknown) {
+    journalError = error instanceof Error ? error : new Error(String(error))
+  }
+  function read(role: Actor): Message[] | null {
+    let json: string | null
+    try { json = stockage.lire(key(role)) }
+    catch (error) { report(error); return null }
     if (json === null) return []
     try {
       const rows: unknown = JSON.parse(json)
@@ -32,19 +39,26 @@ export function creerLiaisonQG({ canal, stockage, horloge, role = 'explorateur' 
   }
   // Chaque vue écrit dans sa propre clé. Le QG ouvert après une émission
   // retrouve aussi la clé de l'explorateur si le stockage est partagé.
-  function journal(): Message[] {
-    const records = [...read('explorateur'), ...read('qg')]
+  function bounded(records: Message[]): Message[] {
     return [...new Map(records.map(m => [m.id, m])).values()].sort(chronological).slice(-journalLimit)
+  }
+  function journal(): Message[] {
+    return bounded([...(read('explorateur') ?? []), ...(read('qg') ?? []), ...local])
   }
 
   const subscribers = new Set<(message: Message) => void>()
   let closed = false
   function save(message: Message): boolean {
-    const local = read(role)
-    if (local.some(row => row.id === message.id)) return false
-    const rows = [...local, message].sort(chronological).slice(-journalLimit)
-    if (!rows.includes(message)) return false
-    stockage.ecrire(key(role), JSON.stringify(rows))
+    const stored = read(role)
+    const known = bounded([...(stored ?? []), ...local])
+    if (known.some(row => row.id === message.id)) return false
+    const snapshot = structuredClone(message)
+    local = bounded([...known, snapshot])
+    if (!local.includes(snapshot)) return false
+    if (stored !== null) {
+      try { stockage.ecrire(key(role), JSON.stringify(local)) }
+      catch (error) { report(error) }
+    }
     return true
   }
   const receive: Listener = ({ data }) => {
@@ -57,8 +71,7 @@ export function creerLiaisonQG({ canal, stockage, horloge, role = 'explorateur' 
     emettre(payload: Payload): Message {
       if (closed) throw new Error('Liaison fermée.')
       // Le numéro départage les émissions à la même milliseconde et les accusés.
-      const sequence = Math.max(0, ...read(role).map(m => m.sequence),
-        ...read(role === 'qg' ? 'explorateur' : 'qg').map(m => m.sequence)) + 1
+      const sequence = Math.max(0, ...journal().map(m => m.sequence)) + 1
       const message = { id: role + '-' + sequence, sequence, from: role, at: horloge.maintenant(), payload }
       if (!isMessage(message)) throw new TypeError('Message QG invalide.')
       if (!save(message)) throw new Error('Message trop ancien pour le journal.')
@@ -67,7 +80,8 @@ export function creerLiaisonQG({ canal, stockage, horloge, role = 'explorateur' 
       for (const listener of subscribers) listener(message)
       return message
     },
-    journal,
+    journal: () => structuredClone(journal()),
+    erreurJournal: (): Error | null => journalError,
     exporterJournal: () => JSON.stringify(journal()),
     abonner(listener: (message: Message) => void) {
       if (closed) throw new Error('Liaison fermée.')
@@ -92,9 +106,11 @@ export interface HeadquartersView {
 // Silence après 15 min sans message de l'explorateur (cycle normal de 10 min
 // + 5 min de marge). Un accusé du QG ne remet pas ce délai à zéro.
 // startedAt permet de surveiller aussi l'attente de la toute première émission.
-export function etatVuParQG(journal: readonly Message[], clock: Horloge, startedAt?: number): HeadquartersView {
+export function etatVuParQG(journal: readonly Message[], clock: Horloge, startedAt: number): HeadquartersView {
   const now = clock.maintenant()
-  const incoming = journal.filter(m => m.from === 'explorateur' && m.at <= now).sort(chronological)
+  if (!Number.isFinite(startedAt) || startedAt > now) throw new RangeError('Début de veille invalide.')
+  const records = journal.filter(m => m.at >= startedAt && m.at <= now).sort(chronological)
+  const incoming = records.filter(m => m.from === 'explorateur')
   const states = incoming.flatMap(m => m.payload.type === 'etat' ? [m.payload] : [])
   const state = states.at(-1) ?? null
   const previous = states.at(-2)?.vigilance
@@ -102,12 +118,17 @@ export function etatVuParQG(journal: readonly Message[], clock: Horloge, started
   const last = incoming.at(-1)
   const lastMessageAgeMs = last ? now - last.at : null
   const since = last?.at ?? startedAt
-  const alerts: string[] = []
+  const pending = new Map<string, string>()
+  for (const { id, from, payload } of records) {
+    if (from === 'explorateur' && payload.type === 'alerte') pending.set(id, payload.text)
+    if (from === 'qg' && payload.type === 'accuse') pending.delete(payload.messageId)
+  }
+  const alerts = [...pending.values()]
   if (vigilance?.level === 'critique') alerts.push('Vigilance critique.')
   else if (vigilance && (vigilance.level === 'en baisse' || vigilance.trend === 'en baisse' ||
     (previous && previous.score - vigilance.score >= 5))) {
     alerts.push('Vigilance en baisse.')
   }
-  if (since !== undefined && now - since > 15 * 60_000) alerts.push('Explorateur silencieux depuis plus de quinze minutes.')
+  if (now - since > 15 * 60_000) alerts.push('Explorateur silencieux depuis plus de quinze minutes.')
   return { state, vigilance, lastMessageAgeMs, alerts }
 }

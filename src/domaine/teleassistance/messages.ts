@@ -1,10 +1,12 @@
-import type { Actor, ReturnOrder } from './return'
+import type { Actor, ReturnOrder } from './rapatriement'
 import type { Vigilance } from './vigilance'
 
 export interface Position { latitude: number; longitude: number }
 export interface StatePayload {
   type: 'etat'
   vigilance: Pick<Vigilance, 'score' | 'level' | 'trend'>
+  reactionObservedAt?: number | null
+  activityObservedAt?: number | null
   medianReactionMs: number | null
   activityIndex: number | null
   cadencePerMinute: number | null
@@ -15,6 +17,8 @@ export function creerEtatQG(vigilance: Vigilance, position: Position | null, ale
   return {
     type: 'etat',
     vigilance: { score: vigilance.score, level: vigilance.level, trend: vigilance.trend },
+    reactionObservedAt: vigilance.reactions.observedAt,
+    activityObservedAt: vigilance.activity?.observedAt ?? null,
     medianReactionMs: vigilance.reactions.medianMs,
     activityIndex: vigilance.activity?.index ?? null,
     cadencePerMinute: vigilance.activity?.cadencePerMinute ?? null,
@@ -69,6 +73,8 @@ function validPayload(value: unknown, from: Actor): boolean {
       return from === 'explorateur' && record(vigilance) && within(vigilance.score, 0, 100) &&
         oneOf(vigilance.level, ['bon', 'en baisse', 'critique']) &&
         oneOf(vigilance.trend, ['inconnue', 'stable', 'en hausse', 'en baisse']) &&
+        (value.reactionObservedAt == null || finite(value.reactionObservedAt)) &&
+        (value.activityObservedAt == null || finite(value.activityObservedAt)) &&
         (value.activityIndex === null || within(value.activityIndex, 0, 100)) &&
         (value.medianReactionMs === null || within(value.medianReactionMs, 0)) &&
         (value.cadencePerMinute === null || within(value.cadencePerMinute, 0)) &&

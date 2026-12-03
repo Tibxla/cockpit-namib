@@ -11,7 +11,7 @@
  * La tendance compare au dernier score antérieur ; 5 points marquent un changement.
  */
 import type { Horloge } from '../ports'
-import { evaluerActivite, type Activity, type MotionInput } from './activity'
+import { evaluerActivite, type Activity, type MotionInput } from './activite'
 import { statistiquesReactions, type Prompt, type ReactionStats } from './reactions'
 
 export type Level = 'bon' | 'en baisse' | 'critique'
@@ -59,9 +59,9 @@ export function evaluerVigilance(input: VigilanceInput, clock: Horloge): Vigilan
     score -= 10
     factors.push('Peu de mouvement détecté.')
   }
-  if (reactions.observedAt === null && activity === null) {
-    score = 60
-    factors.push('En attente d’un premier relevé.')
+  if (reactions.missedFraction === null && (reactions.observedAt !== null || activity === null)) {
+    score = Math.min(score, 60)
+    factors.push('En attente d’un contrôle de vigilance récent.')
   } else if (!factors.length) {
     factors.push(reactions.baselineMs === null ? 'Référence de réaction en cours.' : 'Réactions habituelles.')
   }

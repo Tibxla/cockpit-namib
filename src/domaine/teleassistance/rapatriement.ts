@@ -55,24 +55,27 @@ function latestObservation(evaluation: Vigilance): number {
 // Après 2 min sans réponse depuis la proposition, confirmation automatique.
 // L'interface rappelle cette fonction à l'échéance, même sans nouveau relevé.
 export function evaluerRapatriement(input: ReturnInput): ReturnOrder {
-  const { order, now } = input
+  const { now } = input
+  let order = input.order
   if (!Number.isFinite(now)) throw new RangeError('Horodatage invalide.')
-  if (order.status !== 'aucun' && order.status !== 'propose') return order
+  if (order.status !== 'aucun' && order.status !== 'propose' && order.status !== 'annule') return order
   const history = input.evaluations.filter(v => v.at <= now).sort((a, b) => a.at - b.at)
+  const explicit = input.lastExplorerResponseAt
+  const contact = explicit !== undefined && explicit <= now ? explicit : -Infinity
+  const lastAnswer = history.reduce((last, v) => Math.max(last, v.reactions.lastAnswerAt ?? -Infinity), -Infinity)
   if (order.status === 'propose') {
-    if (now < order.proposedAt + 120_000) return order
-    const responded = (at: number | null | undefined) => at != null && at >= order.proposedAt && at <= now
-    // La réponse qui a servi au bilan initial précède la proposition.
-    if (responded(input.lastExplorerResponseAt) || history.some(v => v.at > order.proposedAt &&
-        v.reactions.lastAnswerAt !== null && v.reactions.lastAnswerAt > order.proposedAt)) return order
-    return { ...order, status: 'confirme', confirmedBy: 'automatique', at: now }
+    if (lastAnswer > order.proposedAt || contact >= order.proposedAt) {
+      order = { ...order, status: 'annule', at: Math.max(lastAnswer, contact) }
+    } else if (now >= order.proposedAt + 120_000) {
+      return { ...order, status: 'confirme', confirmedBy: 'automatique', at: now }
+    } else return order
   }
   const latest = history.at(-1)
   if (!latest) return order
-  const contact = input.lastExplorerResponseAt
-  const renewedContact = contact !== undefined && contact <= now && latest.reactions.observedAt !== null &&
-    contact >= latest.reactions.observedAt
-  const missed = latest.reactions.consecutiveMisses >= 2 && !renewedContact
+  const closedAt = order.status === 'annule' ? order.at : -Infinity
+  const secondLastMiss = latest.reactions.penultimateMissAt
+  const episodeStart = Math.max(closedAt, contact)
+  const missed = secondLastMiss != null && secondLastMiss > Math.max(lastAnswer, episodeStart)
   let persistent = false
   if (latest.level === 'critique') {
     const latestAt = latestObservation(latest)
@@ -80,7 +83,7 @@ export function evaluerRapatriement(input: ReturnInput): ReturnOrder {
       const earlier = history[i]!
       if (earlier.level !== 'critique') break
       const earlierAt = latestObservation(earlier)
-      if (Number.isFinite(earlierAt) && latestAt - earlierAt >= 60_000 && latest.at - earlier.at >= 60_000) {
+      if (earlierAt > episodeStart && latestAt - earlierAt >= 60_000 && latest.at - earlier.at >= 60_000) {
         persistent = true
         break
       }

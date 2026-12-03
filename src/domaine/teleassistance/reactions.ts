@@ -33,12 +33,15 @@ export interface ReactionStats {
   dispersionMs: number | null
   missedFraction: number | null
   consecutiveMisses: number
+  penultimateMissAt: number | null
   lastAnswerAt: number | null
+  /** Dernière réponse ou échéance connue, même périmée pour le score. */
   observedAt: number | null
 }
 
 // Fournir l'historique de la sortie. Les trois premières réponses calibrent la
-// référence. Les cinq dernières sollicitations closes décrivent l'état récent.
+// référence. Le score retient les cinq dernières clôtures dans les 15 min
+// écoulées (cycle normal de 10 min et 5 min de marge).
 // La dispersion est la médiane des écarts absolus à la médiane (MAD).
 export function statistiquesReactions(prompts: readonly Prompt[], clock: Horloge): ReactionStats {
   const now = clock.maintenant()
@@ -53,18 +56,21 @@ export function statistiquesReactions(prompts: readonly Prompt[], clock: Horloge
   }).sort((a, b) => a.appearedAt - b.appearedAt)
   const answers = closed.filter(entry => entry.delay !== null)
   const baselineMs = answers.length >= 3 ? median(answers.slice(0, 3).map(entry => entry.delay!)) : null
-  const recent = closed.slice(-5)
+  closed.sort((a, b) => a.at - b.at)
+  const fresh = closed.filter(entry => now - entry.at <= 15 * 60_000)
+  const recent = fresh.slice(-5)
   const delays = recent.flatMap(entry => entry.delay === null ? [] : [entry.delay])
   const medianMs = median(delays)
   let consecutiveMisses = 0
-  for (let i = closed.length - 1; i >= 0 && closed[i]!.delay === null; i--) consecutiveMisses++
+  for (let i = fresh.length - 1; i >= 0 && fresh[i]!.delay === null; i--) consecutiveMisses++
   return {
     medianMs, baselineMs,
     differenceMs: medianMs !== null && baselineMs !== null ? medianMs - baselineMs : null,
     dispersionMs: medianMs === null ? null : median(delays.map(delay => Math.abs(delay - medianMs))),
     missedFraction: recent.length ? (recent.length - delays.length) / recent.length : null,
     consecutiveMisses,
+    penultimateMissAt: consecutiveMisses >= 2 ? fresh.at(-2)!.at : null,
     lastAnswerAt: answers.reduce<number | null>((latest, entry) => Math.max(latest ?? entry.at, entry.at), null),
-    observedAt: recent.length ? Math.max(...recent.map(entry => entry.at)) : null,
+    observedAt: closed.at(-1)?.at ?? null,
   }
 }

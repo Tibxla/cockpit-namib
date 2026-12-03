@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import { horlogeFixe as clock } from '../ports'
 import {
-  evaluerActivite, evaluerVigilance, ouvrirSollicitation, prochaineSollicitation,
+  evaluerActivite, evaluerRapatriement, evaluerVigilance, ouvrirSollicitation, prochaineSollicitation,
   repondreSollicitation, statistiquesReactions, type Prompt,
 } from './index'
 
@@ -136,4 +136,26 @@ describe('Vigilance et prochaine sollicitation', () => {
     expect(prochaineSollicitation(schedule, clock(4 * minute))).toBe(11 * minute)
     expect(prochaineSollicitation(schedule, end)).toBe(end.maintenant())
   })
+})
+
+it.each([10, 50])('reconnaît la même marche à %i Hz jusque dans la décision de la mule', hz => {
+  const acceleration = Array.from({ length: 240 * hz + 1 }, (_, i) => ({
+    at: 1000 * i / hz, magnitude: 9.81 + 2 * Math.sin(2 * Math.PI * 1.5 * i / hz),
+  }))
+  const history = [300, 300, 300, 550, 550, 550].map((delay, i) => {
+    const at = (i - 5) * minute
+    return repondreSollicitation(ouvrirSollicitation(clock(at)), clock(at + delay))
+  })
+  const evaluations = [180_000, 240_000].map(at => evaluerVigilance({
+    prompts: history, motion: { acceleration },
+  }, clock(at)))
+  expect(evaluations.map(v => v.score)).toEqual([58, 58])
+  expect(evaluerRapatriement({ evaluations, now: 240_000, order: { status: 'aucun' }, campKm: 2, helipadKm: 2 }).status)
+    .toBe('aucun')
+})
+
+it('interrompt l’immobilité de l’accéléromètre quand le compteur enregistre des pas', () => {
+  const acceleration = Array.from({ length: 241 }, (_, i) => ({ at: i * 1000, magnitude: 9.81 }))
+  const motion = { acceleration, steps: [steps(60, 3 * minute)] }
+  expect(evaluerActivite(motion, clock(4 * minute))).toMatchObject({ immobile: false, stillMs: minute, cadencePerMinute: 60 })
 })
