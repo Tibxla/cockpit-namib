@@ -17,7 +17,7 @@ Cockpit Namib aide un explorateur seul dans le désert à préparer ses sorties,
 | Cockpit numérique | Repérer un danger et suivre l’état de l’explorateur et de ses robots | **Cockpit** signale la chaleur, l’orage et le serpent. La sentinelle CH2019, la mule QrX16 et les relevés physiologiques (pouls, température corporelle, hydratation) sont simulés. Un danger affiche la consigne à acquitter. La vibration dépend du téléphone et le bouton **Son** active le signal sonore réel. |
 | Cockpit numérique | Rester lisible et utilisable en cas de fatigue ou de perte de réseau | Les six écrans proposent de grandes commandes tactiles, une action principale et un thème nuit. Après une première visite en ligne, l’application se rouvre hors ligne et indique l’âge du bulletin en cache. |
 | Télé-assistance vie | Évaluer automatiquement l’activité et la vigilance avec peu d’interventions | **Vigilance** calcule un score sur 100 à partir du temps de réaction, de la régularité des réponses et des contrôles manqués. L’accéléromètre réel contribue à l’évaluation du mouvement si le téléphone le permet. Sans ce capteur, les contrôles de réaction suffisent. |
-| Télé-assistance vie | Transmettre l’état au QG et suivre toute baisse de performance | **QG**, dans un second onglet du même navigateur, reçoit les bilans par une liaison locale réelle (BroadcastChannel, avec repli sur le stockage local). Il affiche la tendance, le délai de réaction médian, l’activité et l’âge du dernier message. Le QG peut accuser réception d’une alerte. Le journal est exportable. |
+| Télé-assistance vie | Transmettre l’état au QG et suivre la baisse de réactivité | **QG**, dans un second onglet du même navigateur, reçoit les bilans par une liaison locale réelle (BroadcastChannel, avec repli sur le stockage local). Il affiche la tendance, le délai de réaction médian, l’indice d’activité et l’âge du dernier message. La vitesse de marche ou de course n’est pas mesurée dans cette démo. Le QG peut accuser réception d’une alerte. Le journal est exportable. |
 | Télé-assistance vie | Rapatrier l’explorateur en cas de souci vital | **Vigilance** propose un rapatriement et laisse à l’explorateur le temps de répondre. Le **QG** peut confirmer l’ordre. Sans réponse pendant deux minutes après la proposition, la mule simulée se met en route. |
 
 ## Captures
@@ -41,7 +41,7 @@ Les vues ont été prises dans Chromium sur un téléphone émulé de 390 × 844
 1. Dans **Cockpit**, lisez la décision de départ. Touchez **Son**, puis **Serpent** dans les scénarios. Lisez la consigne et acquittez l’alerte.
 2. Dans **Check-lists**, ouvrez **Bilan de santé du matin** et cochez une tâche. Rechargez la page pour retrouver l’avancement.
 3. Dans **Sortie**, repérez le motif de blocage. Dans l’inventaire, touchez **Câble** sur la radio. Le paquetage passe à « prêt » et le bouton **Valider le départ** devient disponible.
-4. Gardez **Vigilance** ouvert et ouvrez le [QG dans un second onglet](https://tibxla.github.io/cockpit-namib/#/qg) du même navigateur. Depuis **Vigilance**, touchez **Simuler une baisse de vigilance**. Revenez au QG pour lire l’alerte et la proposition de rapatriement.
+4. Gardez **Vigilance** ouvert et ouvrez l’onglet **QG** de la barre de navigation dans un second onglet du même navigateur (appui long, « Ouvrir dans un nouvel onglet ») : les deux onglets doivent partager la même adresse, en ligne comme en local. Depuis **Vigilance**, touchez **Simuler une baisse de vigilance**. Revenez au QG pour lire l’alerte et la proposition de rapatriement.
 
 ## Lancer en local
 
@@ -52,7 +52,7 @@ npm ci
 npm run dev
 ```
 
-Ouvrez le chemin `/cockpit-namib/` à l’adresse indiquée par Vite. Pour essayer le hors ligne, lancez `npm run build` puis `npm run preview`. Ouvrez la démo une fois en ligne, puis coupez le réseau et rechargez la page.
+Ouvrez le chemin `/cockpit-namib/` à l’adresse indiquée par Vite. Pour essayer le hors ligne, lancez `npm run build` puis `npm run preview`. Ouvrez l’adresse de `vite preview` et attendez que le service worker soit activé et contrôle la page (outils de développement, onglet Application), puis coupez le réseau et rechargez la page.
 
 Dans un autre terminal, lancez les tests unitaires, les parcours mobiles et la génération des captures.
 
@@ -67,7 +67,7 @@ Sur un Linux vierge, `npx playwright install --with-deps chromium` installe auss
 
 ## Choix techniques et éco-conception
 
-Le build de production contient **119 408 octets (116,6 Kio)** pour les huit fichiers de `dist/`, avant compression HTTP. Cette PWA statique utilise TypeScript et le DOM du navigateur, sans dépendance d’exécution. Les règles de paquetage, de départ et de vigilance sont des modules purs testés sous Node avec Vitest.
+Le build de production contient **121 920 octets (119,1 Kio)** pour les 8 fichiers de `dist/`, avant compression HTTP (mesure du tag `v1-sans-greenskill` augmenté de la première PR GreenSkill). Cette PWA statique utilise TypeScript et le DOM du navigateur, sans dépendance d’exécution. Les règles de paquetage, de départ et de vigilance sont des modules purs testés sous Node avec Vitest.
 
 Le service worker fait main vérifie et met en cache les fichiers de l’application dès la première visite. Les écrans utilisent les polices système et des pictogrammes SVG. Les images matricielles de ce README sont réservées à la documentation.
 
@@ -75,7 +75,11 @@ Après réception d’un bulletin Open-Meteo, le cockpit le réutilise pendant q
 
 ## GreenSkill
 
-Cockpit Namib sert de projet cible au [défi GreenSkill](https://github.com/Tibxla/greenskill). Les gains mesurés seront consignés ici.
+Cockpit Namib sert de projet cible au [défi GreenSkill](https://github.com/Tibxla/greenskill). La version `v1-sans-greenskill` a été écrite sans le plugin ; ses corrections arrivent ensuite par des PR `greenskill/*`, chacune avec son gain mesuré.
+
+| PR | Correction | Gain mesuré |
+|---|---|---|
+| [#13](https://github.com/Tibxla/cockpit-namib/pull/13) | Précache incrémental du service worker : les fichiers dont l’empreinte SHA-256 n’a pas changé sont repris de l’ancien cache | 7 → 3 requêtes par mise à jour, 17,5 Ko évités |
 
 ## Documentation
 
