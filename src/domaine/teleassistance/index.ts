@@ -25,12 +25,17 @@
  *   son délai de réaction et sa cadence de marche (null si indisponibles).
  *   reactionObservedAt et activityObservedAt datent les observations sources.
  *   null indique une date inconnue. Les anciens messages peuvent omettre ces champs.
- * - creerLiaisonQG({ canal, stockage, horloge, role? }) relie les deux vues.
+ * - creerLiaisonQG({ canal, stockage, horloge, role?, createId? }) relie les deux vues.
+ *   Par défaut, Web Crypto tire 128 bits par message. Pour injecter la source,
+ *   fournir une fonction qui rend une chaîne non vide, unique même après
+ *   réouverture. Traiter l’identifiant rendu comme opaque, y compris les anciens.
  *   Utiliser un canal de même nom par vue et le rôle « qg » côté QG. emettre
  *   date et diffuse un Payload, puis rend le Message. Envoyer un « etat »
  *   à chaque bilan périodique, un « accuse » avec l'identifiant reçu côté QG.
  *   abonner(rappel) signale émissions et réceptions et rend le désabonnement.
  *   journal() rend les 64 derniers messages, exporterJournal() leur tableau JSON.
+ *   Transmettre le tableau complet à etatVuParQG. Sa première entrée garde la
+ *   trace des alertes sorties du journal et des accusés qui les ont closes.
  *   Si le stockage échoue, le canal et le journal en mémoire restent utilisables.
  *   erreurJournal() rend la dernière erreur de stockage rencontrée, ou null.
  *   L’écriture suivante reprend le journal encore en mémoire.
@@ -43,13 +48,17 @@
  *   Démarrer avec { status: 'aucun' } et conserver chaque ordre rendu. Une réponse
  *   clôt la proposition en cours (« annule »). Après toute annulation, seules les
  *   observations postérieures peuvent déclencher une nouvelle proposition.
+ *   Garder les bilans complets pour que la mule puisse vérifier le score à la
+ *   reprise avec les observations encore fraîches et la référence personnelle.
  * - transitionRapatriement(ordre, action, instant) rend le nouvel ordre pour
  *   confirmer, annuler, partir ou arriver. Une transition interdite lève RangeError.
  */
 export { ouvrirSollicitation, repondreSollicitation, statistiquesReactions } from './reactions'
 export type { Prompt, ReactionStats } from './reactions'
-export * from './activite'
-export * from './vigilance'
+export { evaluerActivite } from './activite'
+export type { AccelerationSample, StepInterval, MotionInput, Activity } from './activite'
+export { evaluerVigilance, prochaineSollicitation } from './vigilance'
+export type { Level, Trend, ScorePoint, VigilanceInput, Vigilance, ScheduleState } from './vigilance'
 export * from './rapatriement'
 export { creerEtatQG } from './messages'
 export type { Message, Payload, Position, StatePayload } from './messages'

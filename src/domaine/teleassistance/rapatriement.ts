@@ -1,4 +1,5 @@
-import type { Vigilance } from './vigilance'
+import { criticalObservationAt, type Vigilance } from './vigilance'
+import { reactionWindowMs } from './reactions'
 
 export type Actor = 'explorateur' | 'qg'
 export type Destination = 'camp' | 'hélisurface'
@@ -43,11 +44,6 @@ export interface ReturnInput {
   // Inclut aussi une prise de contact explicite de l'explorateur.
   lastExplorerResponseAt?: number
 }
-
-function latestObservation(evaluation: Vigilance): number {
-  return Math.max(evaluation.reactions.observedAt ?? -Infinity, evaluation.activity?.observedAt ?? -Infinity)
-}
-
 // Deux sollicitations successives manquées, ou une série critique portant sur
 // des observations distinctes espacées d'au moins 1 min, déclenchent un ordre.
 // En l'absence de réponse, priorité à l'hélisurface jusqu'à 1,5 × la distance
@@ -75,15 +71,16 @@ export function evaluerRapatriement(input: ReturnInput): ReturnOrder {
   const closedAt = order.status === 'annule' ? order.at : -Infinity
   const secondLastMiss = latest.reactions.penultimateMissAt
   const episodeStart = Math.max(closedAt, contact)
-  const missed = secondLastMiss != null && secondLastMiss > Math.max(lastAnswer, episodeStart)
+  const missed = secondLastMiss != null && now - secondLastMiss <= reactionWindowMs &&
+    secondLastMiss > Math.max(lastAnswer, episodeStart)
   let persistent = false
-  if (latest.level === 'critique') {
-    const latestAt = latestObservation(latest)
+  const latestAt = criticalObservationAt(latest, episodeStart, now)
+  if (latestAt !== null) {
     for (let i = history.length - 2; i >= 0; i--) {
       const earlier = history[i]!
-      if (earlier.level !== 'critique') break
-      const earlierAt = latestObservation(earlier)
-      if (earlierAt > episodeStart && latestAt - earlierAt >= 60_000 && latest.at - earlier.at >= 60_000) {
+      const earlierAt = criticalObservationAt(earlier, episodeStart, now)
+      if (earlierAt === null) break
+      if (latestAt - earlierAt >= 60_000 && latest.at - earlier.at >= 60_000) {
         persistent = true
         break
       }

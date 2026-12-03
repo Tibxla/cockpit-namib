@@ -11,8 +11,8 @@
  * La tendance compare au dernier score antérieur ; 5 points marquent un changement.
  */
 import type { Horloge } from '../ports'
-import { evaluerActivite, type Activity, type MotionInput } from './activite'
-import { statistiquesReactions, type Prompt, type ReactionStats } from './reactions'
+import { coveredActivity, motionCoverage, type Activity, type MotionCoverage, type MotionInput } from './activite'
+import { reactionScoreInputs, reactionWindowMs, statistiquesReactions, type Prompt, type ReactionStats } from './reactions'
 
 export type Level = 'bon' | 'en baisse' | 'critique'
 export type Trend = 'inconnue' | 'stable' | 'en baisse' | 'en hausse'
@@ -28,13 +28,10 @@ export interface Vigilance extends ScorePoint {
   factors: string[]
   reactions: ReactionStats
   activity: Activity | null
+  coverage?: MotionCoverage
 }
 
-export function evaluerVigilance(input: VigilanceInput, clock: Horloge): Vigilance {
-  const at = clock.maintenant()
-  const instant = { maintenant: () => at }
-  const reactions = statistiquesReactions(input.prompts, instant)
-  const activity = evaluerActivite(input.motion ?? {}, instant)
+function scoreVigilance(reactions: ReturnType<typeof reactionScoreInputs>, observedAt: number | null, activity: Activity | null) {
   const factors: string[] = []
   let score = 100
   if (reactions.missedFraction) {
@@ -59,7 +56,7 @@ export function evaluerVigilance(input: VigilanceInput, clock: Horloge): Vigilan
     score -= 10
     factors.push('Peu de mouvement détecté.')
   }
-  if (reactions.missedFraction === null && (reactions.observedAt !== null || activity === null)) {
+  if (reactions.missedFraction === null && (observedAt !== null || activity === null)) {
     score = Math.min(score, 60)
     factors.push('En attente d’un contrôle de vigilance récent.')
   } else if (!factors.length) {
@@ -67,6 +64,32 @@ export function evaluerVigilance(input: VigilanceInput, clock: Horloge): Vigilan
   }
   score = Math.max(0, Math.round(score))
   const level: Level = score >= 80 ? 'bon' : score >= 45 ? 'en baisse' : 'critique'
+  return { score, level, factors }
+}
+
+// Recalcule le niveau avec les seules observations de l’épisode, en gardant
+// la référence personnelle établie pendant la sortie.
+export function criticalObservationAt(v: Vigilance, since: number, now: number): number | null {
+  if (v.level !== 'critique') return null
+  // Dans un ancien bilan sans détail, une proportion de 100 % permet encore
+  // d’attribuer avec certitude le dernier horodatage à un test manqué.
+  const stats = v.reactions
+  const observations = stats.recent ?? (stats.missedFraction === 1 && stats.observedAt !== null
+    ? [{ at: stats.observedAt, delay: null }] : [])
+  const recent = observations.filter(r => r.at > since && r.at <= v.at && now - r.at <= reactionWindowMs)
+  const reactions = reactionScoreInputs(recent, v.reactions.baselineMs)
+  const activity = v.coverage ? coveredActivity(v.coverage, now, since) : null
+  const observedAt = recent.at(-1)?.at ?? null
+  if (scoreVigilance(reactions, observedAt, activity).level !== 'critique') return null
+  return Math.max(observedAt ?? -Infinity, activity?.observedAt ?? -Infinity)
+}
+
+export function evaluerVigilance(input: VigilanceInput, clock: Horloge): Vigilance {
+  const at = clock.maintenant()
+  const reactions = statistiquesReactions(input.prompts, { maintenant: () => at })
+  const coverage = input.motion && motionCoverage(input.motion, at)
+  const activity = coverage ? coveredActivity(coverage, at) : null
+  const { score, level, factors } = scoreVigilance(reactions, reactions.observedAt, activity)
   let previous: ScorePoint | undefined
   for (const point of input.history ?? []) {
     if (point.at < at && (!previous || point.at > previous.at)) previous = point
@@ -76,7 +99,7 @@ export function evaluerVigilance(input: VigilanceInput, clock: Horloge): Vigilan
     const change = score - previous.score
     trend = change >= 5 ? 'en hausse' : change <= -5 ? 'en baisse' : 'stable'
   }
-  return { at, score, level, trend, factors, reactions, activity }
+  return { at, score, level, trend, factors, reactions, activity, coverage }
 }
 
 export interface ScheduleState {

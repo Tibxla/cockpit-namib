@@ -108,6 +108,15 @@ it('clôt la proposition au signe de vie et confirme automatiquement le nouvel i
   expect(evaluate(375_000, next)).toMatchObject({ status: 'confirme', confirmedBy: 'automatique' })
 })
 
+it('maintient l’annulation quand seule la marche normale suit les anciens manqués', () => {
+  const order = transitionRapatriement(evaluerRapatriement(input), { type: 'annuler' }, 80_000)
+  const evaluations = [150_000, 210_000].map(at => evaluerVigilance({
+    prompts, motion: { steps: [{ start: at - minute, end: at, steps: 90 }] },
+  }, clock(at)))
+  expect(evaluations.map(v => v.level)).toEqual(['critique', 'critique'])
+  expect(evaluerRapatriement({ ...input, order, now: 210_000, evaluations })).toEqual(order)
+})
+
 it('réarme un ordre annulé seulement après deux nouveaux manqués', () => {
   const order = transitionRapatriement(evaluerRapatriement(input), { type: 'annuler' }, 80_000)
   const history = [...prompts, ouvrirSollicitation(clock(120_000)), ouvrirSollicitation(clock(180_000))]
@@ -117,6 +126,54 @@ it('réarme un ordre annulé seulement après deux nouveaux manqués', () => {
   expect(evaluate(80_001)).toBe(order)
   expect(evaluate(135_000)).toBe(order)
   expect(evaluate(195_000)).toMatchObject({ status: 'propose', proposedAt: 195_000 })
+})
+
+it('reconnaît les bilans anciens dont toutes les réactions sont des manqués récents', () => {
+  const evaluations = [105_000, 195_000].map(at => {
+    const prompt = ouvrirSollicitation(clock(at - 15_000))
+    const result = evaluerVigilance({ prompts: [prompt] }, clock(at))
+    delete result.reactions.recent
+    return result
+  })
+  const order = transitionRapatriement(evaluerRapatriement(input), { type: 'annuler' }, 80_000)
+  expect(evaluerRapatriement({ ...input, order, evaluations, now: 195_000 })).toMatchObject({
+    status: 'propose', reason: 'Vigilance critique persistante.',
+  })
+})
+
+it('garde la référence personnelle pour reconnaître un nouvel épisode critique après annulation', () => {
+  const order = transitionRapatriement(evaluerRapatriement(input), { type: 'annuler' }, 80_000)
+  const history = [-3, -2, -1].map(i =>
+    repondreSollicitation(ouvrirSollicitation(clock(i * minute)), clock(i * minute + 200)))
+  history.push(...prompts, ouvrirSollicitation(clock(90_000)))
+  for (const at of [110_000, 170_000]) {
+    history.push(repondreSollicitation(ouvrirSollicitation(clock(at)), clock(at + 1200)))
+  }
+  const evaluations = [111_200, 171_200].map(at => evaluerVigilance({ prompts: history }, clock(at)))
+  expect(evaluerRapatriement({ ...input, order, evaluations, now: 171_200 })).toMatchObject({
+    status: 'propose', reason: 'Vigilance critique persistante.',
+  })
+})
+
+it('vérifie l’âge des deux manqués au moment de la décision sur un bilan conservé', () => {
+  const order = transitionRapatriement(evaluerRapatriement(input), { type: 'annuler' }, 80_000)
+  const history = [120_000, 180_000].map(at => ouvrirSollicitation(clock(at)))
+  const evaluations = [evaluerVigilance({ prompts: history }, clock(195_000))]
+  const decide = (now: number) => evaluerRapatriement({ ...input, order, evaluations, now })
+  expect(decide(135_000 + 15 * minute).status).toBe('propose')
+  expect(decide(135_001 + 15 * minute)).toEqual(order)
+  expect(decide(3_600_000)).toEqual(order)
+})
+
+it('vérifie aussi l’âge des observations qui établissent une vigilance critique persistante', () => {
+  const order = transitionRapatriement(evaluerRapatriement(input), { type: 'annuler' }, 80_000)
+  const history = [ouvrirSollicitation(clock(90_000)),
+    repondreSollicitation(ouvrirSollicitation(clock(130_000)), clock(130_300)),
+    ouvrirSollicitation(clock(180_000))]
+  const evaluations = [105_000, 195_000].map(at => evaluerVigilance({ prompts: history }, clock(at)))
+  const decide = (now: number) => evaluerRapatriement({ ...input, order, evaluations, now })
+  expect(decide(195_000)).toMatchObject({ status: 'propose', reason: 'Vigilance critique persistante.' })
+  expect(decide(3_600_000)).toEqual(order)
 })
 
 it('compte seulement les manqués qui suivent le dernier contact explicite', () => {
