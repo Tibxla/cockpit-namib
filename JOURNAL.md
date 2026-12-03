@@ -16,3 +16,4 @@ Une ligne par événement, horodatée en heure de Paris : lot lancé, fusionné 
 | 3/12 18:27 | Claude | Lot 4 télé-assistance fusionné (PR #8) : huit constats corrigés ; six cas limites de la vérification ciblée en issue #7 | 56 tests du lot, 253 sur main |
 | 3/12 18:27 | Claude | Lot 5 interface lancé en deux variantes (Codex Sol et Opus, même brief) ; lot 4 bis (issue #7) lancé chez Codex | En cours |
 | 3/12 18:44 | Claude | Lot 4 bis fusionné (PR #9, ferme #7) : six cas limites corrigés, puis un dernier constat de revue (rapatriement bloqué par 1 ms de retard) | 70 tests du lot, 267 sur main |
+| 3/12 19:12 | Claude | Lot 5 : variante Opus retenue contre la variante Codex (gravités toujours en rouge ou ambre doublées d'un mot, libellés explicites, 315 tests) ; revue adverse : cinq constats hauts de reprise après rechargement, confiés à Codex ; un constat moyen en issue | En cours |
