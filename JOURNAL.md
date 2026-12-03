@@ -9,3 +9,4 @@ Une ligne par événement, horodatée en heure de Paris : lot lancé, fusionné 
 | 3/12 17:51 | Claude | Lot 1 ossature lancé (Codex Sol, branche `lot/ossature`) ; relance du déploiement Pages échoué (artefact introuvable, incident GitHub passager) | En cours |
 | 3/12 18:03 | Claude | Revue adverse du lot 1 : service worker à corriger (mise à jour interrompue, icône, réseau pendant, id du manifeste) ; corrections confiées à Codex. Lots 2 check-lists, 3 cockpit, 4 télé-assistance lancés en parallèle (Codex Sol) | En cours |
 | 3/12 18:12 | Claude | Lot 1 ossature fusionné (PR #1) après revue adverse et vérification ciblée ; constat restant consigné en issue #2 | 53 tests, 4 e2e, dist 44 Kio |
+| 3/12 18:13 | Claude | Vérificateur après le lot 1 : C1 à C5 et C8 OK ; C6 (captures, bandeau), C7 (tag, PR GreenSkill), C9 (journal) KO, attendus | Lots 2 et 4 relus ; lot 2 renvoyé à Codex pour six constats (autonomie des batteries, écritures concurrentes, balises, horloge) |
