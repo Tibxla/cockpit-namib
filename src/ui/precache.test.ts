@@ -22,6 +22,7 @@ function setup(
   const old = new Map(Object.entries(oldFiles))
   const caches = new Map([[oldName, old]])
   const pathOf = (request: Request) => request.url.slice(scope.length)
+  const checkQuota = vi.fn((_request: Request) => {})
   const download = vi.fn(async (request: Request) => {
     const path = pathOf(request)
     expect(request.cache).toBe('reload')
@@ -29,6 +30,7 @@ function setup(
     return [path, files[path]!] as const
   })
   const put = vi.fn(async (target: Map<string, string>, request: Request, response: Response) => {
+    checkQuota(request)
     target.set(pathOf(request), await response.text())
   })
   const storage = {
@@ -48,6 +50,7 @@ function setup(
       return {
         addAll: async (requests: Request[]) => {
           const entries = await Promise.all(requests.map(download))
+          requests.forEach(request => checkQuota(request))
           for (const [path, body] of entries) target.set(path, body)
         },
         put: (request: Request, response: Response) => put(target, request, response),
@@ -56,7 +59,7 @@ function setup(
     delete: async (name: string) => caches.delete(name),
   }
   const install = () => installPrecache(storage as CacheStorage, prefix, 'v2', scope, integrity)
-  return { install, integrity, download, put, caches }
+  return { install, integrity, download, put, caches, checkQuota }
 }
 
 const files = { 'index.html': 'accueil', 'cache.js': 'module' }
@@ -133,12 +136,40 @@ describe('Installation du précache', () => {
     expect(Object.fromEntries(caches.get(newName)!)).toEqual(files)
   })
 
-  it('nettoie une destination incomplète retrouvée après une interruption si la reprise échoue', async () => {
-    const { install, caches, put } = setup(files, { 'index.html': 'accueil' })
+  it('répare hors ligne un seul fichier de la même version depuis un ancien cache', async () => {
+    const { install, caches, download } = setup(files, { 'cache.js': 'module' })
+    caches.set(newName, new Map([['index.html', 'accueil']]))
+    download.mockRejectedValue(new Error('hors ligne'))
+    await install()
+    expect(download).not.toHaveBeenCalled()
+    expect(Object.fromEntries(caches.get(newName)!)).toEqual(files)
+  })
+
+  it('préserve le cache actif si la réinstallation de la même version échoue', async () => {
+    const assets = { ...files, 'carte.js': 'carte' }
+    const { install, caches, download } = setup(assets, {})
+    const active = { 'index.html': 'accueil', 'cache.js': 'ancien module' }
+    caches.set(newName, new Map(Object.entries(active)))
+    download.mockImplementationOnce(download.getMockImplementation()!)
+      .mockRejectedValueOnce(new Error('hors ligne'))
+
+    await expect(install()).rejects.toThrow('hors ligne')
+    expect(caches.get(newName)).toEqual(new Map(Object.entries(active)))
+
+    await install()
+    expect(Object.fromEntries(caches.get(newName)!)).toEqual(assets)
+    expect(download.mock.calls.map(([r]) => r.url)).not.toContain(scope + 'index.html')
+  })
+
+  it('laisse une destination préexistante vide si le quota empêche d’y écrire l’accueil', async () => {
+    const { install, caches, checkQuota } = setup(files, { 'index.html': 'accueil' })
     caches.set(newName, new Map())
-    put.mockRejectedValueOnce(new Error('quota'))
+    checkQuota.mockImplementation(request => {
+      if (request.url === scope + 'index.html') throw new Error('quota')
+    })
     await expect(install()).rejects.toThrow('quota')
-    expect([...caches.keys()]).toEqual([oldName])
+    expect(caches.get(newName)).toEqual(new Map())
+    expect(caches.get(oldName)?.get('index.html')).toBe('accueil')
   })
 
   it.each(['réseau', 'écriture'])('supprime le cache neuf après un échec de %s et permet une reprise', async (cause) => {

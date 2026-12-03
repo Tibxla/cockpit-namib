@@ -59,18 +59,26 @@ export async function installPrecache(storage, prefix, version, scope, integrity
     }
     return { request }
   }))
-  if (existing && entries.every(entry => entry.source === name)) return
+  if (existing) {
+    const repairs = entries.filter(entry => entry.source !== name)
+    if (!repairs.length) return
+    // Une seule transaction protège le cache actif, même si le quota est atteint.
+    const cache = await storage.open(name)
+    const [first] = repairs
+    if (repairs.length === 1 && first.response) await cache.put(first.request, first.response)
+    else await cache.addAll(repairs.map(entry => entry.request))
+    return
+  }
 
   const cache = await storage.open(name)
   try {
     // addAll vérifie le SRI et écrit tous les téléchargements en une transaction.
     const downloads = entries.filter(entry => !entry.response).map(entry => entry.request)
     if (downloads.length) await cache.addAll(downloads)
-    for (const { request, response, source } of entries) {
-      if (response && source !== name) await cache.put(request, response)
+    for (const { request, response } of entries) {
+      if (response) await cache.put(request, response)
     }
   } catch (error) {
-    // Cela nettoie aussi une destination incomplète laissée par un essai interrompu.
     await storage.delete(name)
     throw error
   }
