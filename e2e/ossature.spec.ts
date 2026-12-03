@@ -37,6 +37,13 @@ test('rouvre une route hors ligne après une seule visite', async ({ page, conte
   await expect(retour.locator('nav a[aria-current="page"]')).toHaveCSS('min-height', '48px')
   await retour.getByRole('link', { name: 'QG' }).click()
   await expect(retour.getByRole('heading', { name: 'QG' })).toBeVisible()
+
+  await context.setOffline(false)
+  const icone = await retour.goto('./icones/namib.svg')
+  expect(icone?.headers()['content-type']).toContain('image/svg+xml')
+  await context.setOffline(true)
+  await retour.goto('./#/sortie')
+  await expect(retour.getByRole('heading', { name: 'Sortie' })).toBeVisible()
 })
 
 test('suit le thème du téléphone et accepte la bascule manuelle', async ({ page }) => {

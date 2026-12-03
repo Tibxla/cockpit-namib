@@ -12,7 +12,7 @@ Réponse au sujet national de la Nuit de l'Info 2026 (énoncé dans `docs/sujet/
 
 Avec Node.js 22.12 ou ultérieur de la branche 22, lancer `npm ci` puis `npm run dev`. Ouvrir le chemin `/cockpit-namib/` sur le serveur indiqué par Vite.
 
-Pour essayer le mode hors ligne, lancer `npm run build` puis `npm run preview`. Ouvrir une première fois l’application en ligne pour installer ses ressources. Les tests unitaires se lancent avec `npm test`. Le parcours mobile se lance avec `npm run e2e` et utilise Chromium.
+Pour essayer le mode hors ligne, lancer `npm run build` puis `npm run preview`. Ouvrir une première fois l’application en ligne pour installer ses ressources. Les tests unitaires se lancent avec `npm test`. Avant le premier parcours mobile, installer Chromium avec `npx playwright install chromium` (sur un Linux vierge, `npx playwright install --with-deps chromium`). Lancer ensuite `npm run e2e`.
 
 ## Correspondance avec le sujet
 

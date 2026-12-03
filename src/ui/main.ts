@@ -48,6 +48,9 @@ window.addEventListener('hashchange', () => {
 afficherEcran()
 
 if (import.meta.env.PROD && 'serviceWorker' in navigator) {
-  navigator.serviceWorker.register(new URL('sw.js', document.baseURI), { type: 'module' })
+  navigator.serviceWorker.register(new URL('sw.js', document.baseURI), { type: 'module', updateViaCache: 'none' })
+    .then((registration) => {
+      if (registration.active) return registration.update()
+    })
     .catch((erreur: unknown) => console.warn('Installation hors ligne indisponible.', erreur))
 }

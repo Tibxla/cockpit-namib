@@ -1,17 +1,12 @@
-/** @param {Pick<Request, 'method' | 'url' | 'mode'>} requete @param {string} origine */
-export function strategieRequete(requete, origine) {
-  if (requete.method !== 'GET' || new URL(requete.url).origin !== origine) return 'ignorer'
-  return requete.mode === 'navigate' ? 'reseau' : 'cache'
-}
-
-/** @param {Record<string, { file: string, css?: string[], assets?: string[] }>} manifeste */
-export function fichiersDuBuild(manifeste) {
-  /** @type {Set<string>} */
-  const fichiers = new Set()
-  for (const entree of Object.values(manifeste)) {
-    for (const fichier of [entree.file, ...(entree.css ?? []), ...(entree.assets ?? [])]) {
-      fichiers.add(fichier)
-    }
+/** @param {Pick<Request, 'method' | 'url' | 'mode'>} request @param {string} scope */
+export function cacheKey(request, scope) {
+  const url = new URL(request.url)
+  if (request.method !== 'GET' || url.origin !== new URL(scope).origin) return null
+  if (request.mode === 'navigate') {
+    url.search = ''
+    url.hash = ''
+    const home = new URL('index.html', scope).href
+    if (url.href === scope || url.href === home) return home
   }
-  return [...fichiers]
+  return request.url
 }
