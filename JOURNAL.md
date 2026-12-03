@@ -23,3 +23,4 @@ Une ligne par événement, horodatée en heure de Paris : lot lancé, fusionné 
 | 3/12 19:49 | Claude | Lot 6 fusionné (PR #14) : README du jury, neuf captures mobiles par `npm run captures`, section GreenSkill ; quatre constats de revue corrigés à la main | C6 satisfait |
 | 3/12 19:51 | Claude | Finition fusionnée (PR #15) : `CREDITS.md` et attribution CC BY 4.0 d'Open-Meteo sur l'écran Cockpit ; changement textuel relu sans revue Codex | Vérificateur relancé |
 | 3/12 19:55 | GreenSkill | PR GreenSkill #18 fusionnée (`greenskill/precache-meme-version`) : un échec d'installation ne supprime plus le cache actif (corrige #16), après revue adverse Codex | 349 tests, tsc, build, 23 parcours e2e verts ; gain inchangé |
+| 3/12 20:20 | GreenSkill | PR GreenSkill #19 fusionnée (`greenskill/minuteur-qg`) : GreenSkill : la veille du QG n'est plus redécodée toutes les 5 s (−64 % de CPU), après revue adverse Codex | tests, tsc, build et e2e verts |
