@@ -40,6 +40,39 @@ describe('Alertes du cockpit', () => {
   it.each([95, 96, 97, 98, 99])('signale un orage présent pour le code %i', codeMeteo => {
     expect(alerts(weather({ codeMeteo }))).toMatchObject([{ type: 'orage', gravite: 'danger', vibrer: true, sonner: true }])
   })
+  it.each([
+    [{ codeMeteo: 95 }, 'orage'],
+    [{ temperatureAir: 42 }, 'chaleur'],
+    [{ rafales: 75 }, 'ventSable'],
+  ] as const)('maintient le danger prévu pendant son créneau (%s)', (values, type) => {
+    const meteo = weather()
+    meteo.horaire = [forecast(1, values), forecast(2)]
+    if (type === 'orage') {
+      expect(evaluerAlertes({ horodatage: now + 59 * 60_000, meteo })[0]?.titre).toBe('Orage dans l’heure')
+    }
+    for (const minutes of [60, 65, 119]) {
+      const time = now + minutes * 60_000
+      const clock = horlogeFixe(time)
+      const { physio } = creerSimulateur({ graine: 3, horloge: clock }).pas()
+      expect(evaluerAlertes({ horodatage: time, meteo })).toMatchObject([
+        { type, gravite: 'danger', titre: expect.stringMatching(/prévu|prévision/i) },
+      ])
+      expect(conseilDepart(meteo, physio, clock).decision).toBe('reporter')
+    }
+    expect(evaluerAlertes({ horodatage: now + 2 * hour, meteo })).toEqual([])
+    meteo.actuelle = forecast(1)
+    expect(evaluerAlertes({ horodatage: now + hour, meteo })).toEqual([])
+  })
+  it('date la dernière observation périmée sans annoncer un orage en cours', () => {
+    const yesterday = now - 24 * hour
+    const meteo = weather({ horodatage: yesterday, codeMeteo: 95, temperatureAir: 45, rafales: 80 })
+    expect(alerts(meteo)).toMatchObject([{
+      type: 'meteoIndisponible', gravite: 'info', horodatage: yesterday,
+      titre: 'Conditions actuelles indisponibles', consigne: expect.stringContaining('10:00 UTC'),
+      vibrer: false, sonner: false, motifVibrationMs: [],
+    }])
+    expect(conseilDepart(meteo, sensors().physio, clock).decision).toBe('reporter')
+  })
   it('déduplique l’orage actuel, prévu et simulé avec un id stable', () => {
     const meteo = weather({ codeMeteo: 95 })
     meteo.horaire = [forecast(1, { codeMeteo: 99 })]
@@ -94,6 +127,27 @@ describe('Alertes du cockpit', () => {
 
 describe('Décision de départ', () => {
   const { physio } = sensors()
+  it('retient pour chaque grandeur le relevé exploitable le plus récent', () => {
+    const capteurs = creerSimulateur({ graine: 3, horloge: clock }).pas({ scenario: 'coupChaleur' })
+    const ancienne = creerSimulateur({ graine: 3, horloge: horlogeFixe(now - 24 * hour) }).pas().physio
+    expect(conseilDepart(weather(), ancienne, clock).decision).toBe('reporter')
+    expect(conseilDepart(weather(), ancienne, clock, capteurs)).toMatchObject({
+      decision: 'reporter', raisons: ['Température corporelle élevée'],
+    })
+    ancienne.hydratation = { ...ancienne.hydratation, horodatage: now, valeur: 15 }
+    capteurs.physio.hydratation.horodatage -= 1000
+    expect(conseilDepart(weather(), ancienne, clock, capteurs)).toMatchObject({
+      decision: 'reporter', raisons: expect.arrayContaining(['Température corporelle élevée', 'Réserve d’hydratation basse']),
+    })
+  })
+  it.each(['frequenceCardiaque', 'temperatureCorporelle', 'hydratation'] as const)(
+    'exige un relevé de %s des quinze dernières minutes', field => {
+      const { physio } = sensors()
+      physio[field].horodatage -= 15 * 60_000
+      expect(conseilDepart(weather(), physio, clock).decision).toBe('partir')
+      physio[field].horodatage--
+      expect(conseilDepart(weather(), physio, clock).decision).toBe('reporter')
+    })
   it('autorise une sortie par temps frais avec des relevés normaux', () => {
     expect(conseilDepart(weather(), physio, clock)).toMatchObject({ decision: 'partir', prochainCreneau: null })
   })

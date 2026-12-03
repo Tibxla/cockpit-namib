@@ -1,8 +1,8 @@
-import type { Conditions, Meteo } from './meteo'
-import type { Physiologie } from './releves'
+import { meteoPerimee, type Conditions, type Meteo } from './meteo'
+import { valeursPhysio, type Physiologie } from './releves'
 import type { Capteurs } from './simulateur'
 
-export type TypeAlerte = 'chaleur' | 'coupChaleur' | 'orage' | 'ventSable' | 'serpent' | 'mule' | 'batterie' | 'deshydratation'
+export type TypeAlerte = 'chaleur' | 'coupChaleur' | 'orage' | 'ventSable' | 'serpent' | 'mule' | 'batterie' | 'deshydratation' | 'meteoIndisponible'
 export type Gravite = 'info' | 'attention' | 'danger'
 export interface Alerte {
   id: string
@@ -51,7 +51,7 @@ function above(value: number | null | undefined, attention: number, danger: numb
   return value >= danger ? 'danger' : 'attention'
 }
 
-type Signal = (type: TypeAlerte, gravity: Gravite | null, title: string, instruction: string, id?: string) => void
+type Signal = (type: TypeAlerte, gravity: Gravite | null, title: string, instruction: string, id?: string, time?: number) => void
 
 // Air 35/40 °C, sol 50/60 °C, indice à l’ombre 35/41 °C.
 // Les seuils indépendants préservent l’alerte par chaleur sèche ou sol brûlant.
@@ -71,28 +71,43 @@ function weatherAlerts(current: Conditions, signal: Signal) {
 
 export function evaluerAlertes({ horodatage, meteo, physio, capteurs }: ContexteAlertes): Alerte[] {
   const alerts = new Map<string, Alerte>()
-  const signal: Signal = (type, gravite, titre, consigne, id = type) => {
+  const signal: Signal = (type, gravite, titre, consigne, id = type, time = horodatage) => {
     if (!gravite) return
     const previous = alerts.get(id)
     if (previous && rank[previous.gravite] >= rank[gravite]) return
     const active = gravite !== 'info'
     alerts.set(id, {
-      id, type, gravite, titre, consigne, horodatage, vibrer: active, sonner: active,
+      id, type, gravite, titre, consigne, horodatage: time, vibrer: active, sonner: active,
       motifVibrationMs: gravite === 'danger' ? [300, 120, 300] : active ? [180] : [],
     })
   }
-  if (meteo?.actuelle) weatherAlerts(meteo.actuelle, signal)
-  if (meteo?.horaire.some(h => h.horodatage > horodatage && h.horodatage <= horodatage + hour && storm(h.codeMeteo))) {
+  const current = meteo?.actuelle
+  const stale = meteo != null && meteoPerimee(meteo, horodatage)
+  if (current && stale) {
+    const date = new Date(current.horodatage).toISOString()
+    signal('meteoIndisponible', 'info', 'Conditions actuelles indisponibles',
+      'Dernière observation du ' + date.slice(0, 10) + ' à ' + date.slice(11, 16) + ' UTC.',
+      'meteoIndisponible', current.horodatage)
+  } else if (current) {
+    weatherAlerts(current, signal)
+  }
+  const slot = meteo?.horaire.find(h => h.horodatage <= horodatage && horodatage < h.horodatage + hour)
+  if (!stale && slot && (!meteo?.actuelle || meteo.actuelle.horodatage < slot.horodatage)) {
+    weatherAlerts(slot, (type, gravity, title, instruction) => {
+      signal(type, gravity, type === 'orage' ? 'Orage prévu' : title + ' (prévision)', instruction)
+    })
+  }
+  if (!stale && meteo?.horaire.some(h => h.horodatage > horodatage && h.horodatage <= horodatage + hour && storm(h.codeMeteo))) {
     signal('orage', 'danger', 'Orage dans l’heure', 'Reportez la sortie.')
   }
-  const body = physio ?? capteurs?.physio
-  if (body) {
+  if (physio || capteurs) {
+    const body = valeursPhysio(horodatage, physio, capteurs?.physio)
     // Paliers de démonstration pour l’effort et la réserve hydrique simulés.
     const instruction = 'Arrêtez l’effort. Rafraîchissez-vous et alertez le QG.'
-    signal('coupChaleur', above(body.temperatureCorporelle.valeur, 38, 39.5), 'Température corporelle élevée', instruction)
-    signal('coupChaleur', above(body.frequenceCardiaque.valeur, 120, 150), 'Fréquence cardiaque élevée', instruction)
-    const reserve = body.hydratation.valeur
-    signal('deshydratation', reserve <= 20 ? 'danger' : reserve <= 40 ? 'attention' : null,
+    signal('coupChaleur', above(body.temperatureCorporelle, 38, 39.5), 'Température corporelle élevée', instruction)
+    signal('coupChaleur', above(body.frequenceCardiaque, 120, 150), 'Fréquence cardiaque élevée', instruction)
+    const reserve = body.hydratation
+    signal('deshydratation', reserve === null ? null : reserve <= 20 ? 'danger' : reserve <= 40 ? 'attention' : null,
       'Réserve d’hydratation basse', 'Faites une pause à l’ombre.')
   }
   if (capteurs) {

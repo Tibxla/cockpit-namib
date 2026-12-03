@@ -1,7 +1,7 @@
 import { describe, expect, it, vi } from 'vitest'
 import { horlogeFixe, stockageMemoire } from '../ports'
 import {
-  analyserReponseMeteo, chargerMeteo, construireUrlMeteo, DUREE_VALIDITE_METEO_MS,
+  analyserReponseMeteo, chargerMeteo, conseilDepart, construireUrlMeteo, DUREE_VALIDITE_METEO_MS,
   POSITION_CAMP, relevesMeteo, type ClientMeteo,
 } from './index'
 
@@ -106,6 +106,94 @@ describe('Réseau et cache par position', () => {
     await chargerMeteo(deps)
     expect((await chargerMeteo({ ...deps, fetch })).source).toBe('cache')
     expect((await chargerMeteo({ ...deps, fetch: offline })).meteo.actuelle?.temperatureAir).toBe(29)
+  })
+  it.each([
+    ['vent seul', { current: { time: seconds + 10, wind_speed_10m: 18 } }],
+    ['observation antérieure', { ...payload, current: { ...payload.current, time: seconds - 900 } }],
+    ['prévisions amputées', { ...payload, hourly: { ...payload.hourly, wind_gusts_10m: [] } }],
+  ])('conserve le bulletin exploitable après une régression (%s)', async (_label, partial) => {
+    const deps = client()
+    const first = await chargerMeteo(deps)
+    const later = { ...deps, horloge: horlogeFixe(start + 10_000) }
+    const expected = { meteo: first.meteo, source: 'cache', ageMs: 10_000 }
+    expect(await chargerMeteo({ ...later, fetch: online(partial) })).toMatchObject(expected)
+    expect(await chargerMeteo({ ...later, fetch: offline })).toMatchObject(expected)
+  })
+  it('remplace un cache périmé par une observation partielle datée', async () => {
+    const deps = client()
+    await chargerMeteo(deps)
+    const later = start + 4 * 3_600_000
+    const fetch = online({ current: { time: later / 1000, wind_speed_10m: 22 } })
+    const { meteo, source } = await chargerMeteo({ ...deps, fetch, horloge: horlogeFixe(later) })
+    expect(source).toBe('reseau')
+    expect(meteo.actuelle).toMatchObject({ horodatage: later, vent: 22, temperatureAir: null, codeMeteo: null })
+    expect(conseilDepart(meteo, null, horlogeFixe(later)).raisons).toContain(
+      'Météo actuelle incomplète (température de l’air, hygrométrie, rafales, code météo).',
+    )
+  })
+  it('recalcule à la décision la péremption des seules prévisions horaires', async () => {
+    const deps = client()
+    const time = seconds + 5 * 3600
+    const fetch = online({ hourly: { time: [time], temperature_2m: [25], relative_humidity_2m: [25],
+      wind_gusts_10m: [10], weather_code: [0] } })
+    const fresh = await chargerMeteo({ ...deps, fetch })
+    expect(conseilDepart(fresh.meteo, null, deps.horloge).prochainCreneau?.horodatage).toBe(time * 1000)
+    const later = horlogeFixe(start + 4 * 3_600_000)
+    const cached = await chargerMeteo({ ...deps, fetch: offline, horloge: later })
+    expect(cached.perime).toBe(true)
+    for (const { meteo } of [fresh, cached]) {
+      expect(conseilDepart(meteo, null, later)).toMatchObject({ decision: 'reporter', prochainCreneau: null })
+    }
+  })
+  it('retrouve le bulletin voisin après une variation GPS au camp', async () => {
+    const deps = client()
+    const first = await chargerMeteo(deps)
+    const ailleurs = { latitude: -25.5, longitude: 15.29 }
+    await chargerMeteo({ ...deps, position: ailleurs })
+    const position = { ...POSITION_CAMP, latitude: -24.730001 }
+    const cached = await chargerMeteo({ ...deps, position, fetch: offline })
+    expect(cached).toMatchObject({ meteo: first.meteo, source: 'cache' })
+    await expect(chargerMeteo({ ...deps, position: { ...position, latitude: -24.74 }, fetch: offline }))
+      .rejects.toThrow('pour cette position')
+  })
+  it.each(['en-têtes', 'corps JSON'])('revient au cache à l’échéance en cas de blocage (%s)', async stage => {
+    vi.useFakeTimers()
+    try {
+      const deps = { ...client(), horloge: { maintenant: () => Date.now() } }
+      vi.setSystemTime(start)
+      await chargerMeteo(deps)
+      const initialAge = stage === 'corps JSON' ? DUREE_VALIDITE_METEO_MS : 1000
+      vi.setSystemTime(start + initialAge)
+      let release!: () => void
+      const pending = new Promise<void>(resolve => { release = resolve })
+      const fetch = async () => {
+        if (stage === 'en-têtes') await pending
+        return { ok: true, json: async () => {
+          if (stage === 'corps JSON') await pending
+          return { ...payload, current: { ...payload.current, temperature_2m: 31 } }
+        } }
+      }
+      const result = vi.fn()
+      const request = chargerMeteo({ ...deps, fetch, delaiMs: 200 }).then(result)
+      await vi.advanceTimersByTimeAsync(199)
+      expect(result).not.toHaveBeenCalled()
+      await vi.advanceTimersByTimeAsync(1)
+      expect(result).toHaveBeenCalledWith(expect.objectContaining({
+        source: 'cache', ageMs: initialAge + 200, perime: stage === 'corps JSON',
+      }))
+      release()
+      await request
+      expect((await chargerMeteo({ ...deps, fetch: offline })).meteo.actuelle?.temperatureAir).toBe(29)
+    } finally { vi.useRealTimers() }
+  })
+  it('actualise un ancien cache du camp malgré la dérive du GPS', async () => {
+    const deps = client()
+    deps.stockage.ecrire('cockpit/meteo/v1/-24.73/15.29', JSON.stringify({ saved: start, json: payload }))
+    const position = { ...POSITION_CAMP, latitude: -24.730001 }
+    expect((await chargerMeteo({ ...deps, position, fetch: offline })).meteo.actuelle?.temperatureAir).toBe(29)
+    const fresh = { ...payload, current: { ...payload.current, temperature_2m: 32 } }
+    await chargerMeteo({ ...deps, position, fetch: online(fresh) })
+    expect((await chargerMeteo({ ...deps, fetch: offline })).meteo.actuelle?.temperatureAir).toBe(32)
   })
   it('ne mélange pas deux positions hors ligne', async () => {
     const deps = client()
