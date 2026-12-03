@@ -1,5 +1,13 @@
 # Plan de la nuit : Cockpit Namib
 
+## Commande de lancement
+
+Dans une session Claude Code en mode auto (`claude --permission-mode auto`), ouverte à la racine du dépôt :
+
+```
+/goal Tu es l'orchestrateur de Cockpit Namib. Lis AGENTS.md, docs/GOAL.md, docs/sujet/sujet.md, JOURNAL.md et les issues ouvertes, puis exécute les lots de docs/GOAL.md : délégation à Codex (sous-agent codex:codex-rescue, toujours --wait), lots indépendants en parallèle, revue adverse Codex, fusion par PR. Pose le tag v1-sans-greenskill sur main au plus tard à 00:30, même incomplet. Après chaque fusion : une ligne dans JOURNAL.md, un push, attendre le déploiement Pages, puis lance ./scripts/verifier-goal.sh et affiche sa sortie complète. Le but est atteint quand cette sortie, affichée en entier dans ta réponse, se termine par « GOAL ATTEINT ». Il est aussi atteint si `TZ=Europe/Paris date`, affiché dans ta réponse, montre 07:00 passées le 4 décembre, que main est poussé, la démo en ligne et que JOURNAL.md liste les critères encore KO avec leur raison. Ne modifie jamais scripts/verifier-goal.sh.
+```
+
 Ce fichier détaille ce que la commande `/goal` résume. L'orchestrateur le relit à chaque reprise, avec `JOURNAL.md` et les issues ouvertes. La condition de fin est la sortie de `./scripts/verifier-goal.sh`, dont les critères C1 à C9 sont décrits dans le script. **Aucun agent ne modifie ce script.**
 
 ## Règles officielles de la Nuit
