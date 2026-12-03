@@ -18,3 +18,4 @@ Une ligne par événement, horodatée en heure de Paris : lot lancé, fusionné 
 | 3/12 18:44 | Claude | Lot 4 bis fusionné (PR #9, ferme #7) : six cas limites corrigés, puis un dernier constat de revue (rapatriement bloqué par 1 ms de retard) | 70 tests du lot, 267 sur main |
 | 3/12 19:12 | Claude | Lot 5 : variante Opus retenue contre la variante Codex (gravités toujours en rouge ou ambre doublées d'un mot, libellés explicites, 315 tests) ; revue adverse : cinq constats hauts de reprise après rechargement, confiés à Codex ; un constat moyen en issue | En cours |
 | 3/12 19:27 | Claude | Lot 5 interface fusionné (PR #12) : variante Opus, corrections de revue par Codex, température au dixième à la main ; cas croisés en #11 | 332 tests, 22 parcours e2e, dist 148 Kio |
+| 3/12 19:28 | Claude | Tag `v1-sans-greenskill` posé et poussé sur main (7d1677b), avant l'échéance de 0 h 30 ; la session GreenSkill est prévenue | Démo vérifiée en ligne sur profil téléphone |
