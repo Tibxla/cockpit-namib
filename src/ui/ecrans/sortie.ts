@@ -145,11 +145,11 @@ export const monterSortie: MonterEcran = (racine, { app, action }) => {
           h('fieldset', { class: 'choix' }, h('legend', null, 'Température maximale prévue'),
             h('div', { class: 'reglage large' },
               h('button', { type: 'button', class: 'pas', 'aria-label': 'Baisser la température prévue', 'data-cle': 'temp-moins', onclick: () => modifier({ temperatureManuelle: true, sortie: { ...s, temperatureMax: (s.temperatureMax ?? 35) - 1 } }) }, icone('moins')),
-              h('span', { class: 'reglage-valeur chiffre-grand' }, avecUnite(s.temperatureMax, '°C')),
+              h('span', { class: 'reglage-valeur chiffre-grand' }, avecUnite(s.temperatureMax, '°C', 1)),
               h('button', { type: 'button', class: 'pas', 'aria-label': 'Monter la température prévue', 'data-cle': 'temp-plus', onclick: () => modifier({ temperatureManuelle: true, sortie: { ...s, temperatureMax: (s.temperatureMax ?? 35) + 1 } }) }, icone('plus'))),
             h('p', { class: 'note' }, p.temperatureManuelle
               ? h('button', { type: 'button', class: 'lien-bouton', 'data-cle': 'temp-auto', onclick: () => modifier({ temperatureManuelle: false }) },
-                auto === undefined ? 'Reprendre le calcul prudent' : 'Reprendre la météo (' + avecUnite(auto, '°C') + ')')
+                auto === undefined ? 'Reprendre le calcul prudent' : 'Reprendre la météo (' + avecUnite(auto, '°C', 1) + ')')
               : auto === undefined ? 'Calcul prudent du paquetage. Prévision incomplète pour la sortie.' : 'Maximum prévu au camp pendant la sortie.'))),
         h('section', { class: 'carte', 'aria-labelledby': 'manques-titre' },
           h('h3', { id: 'manques-titre' }, 'Vérification'),
