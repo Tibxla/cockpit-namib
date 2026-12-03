@@ -1,4 +1,8 @@
 import { expect, test } from '@playwright/test'
+import { intercepterMeteo } from './meteo-fictive.js'
+
+// Météo fixe : le parcours ne dépend ni du réseau externe ni de la chaleur du jour.
+test.beforeEach(async ({ context }) => { await intercepterMeteo(context) })
 
 test('ouvre les six écrans depuis la navigation du téléphone', async ({ page }) => {
   await page.goto('./')
@@ -56,4 +60,17 @@ test('suit le thème du téléphone et accepte la bascule manuelle', async ({ pa
   await expect(bascule).toHaveAttribute('aria-pressed', 'false')
   await bascule.click()
   await expect(page.locator('html')).toHaveCSS('color-scheme', 'dark')
+})
+
+test('le lien d’évitement place le focus sur le titre de la route ouverte', async ({ page }) => {
+  for (const [route, nom] of [['qg', 'QG'], ['sortie', 'Sortie']] as const) {
+    await page.goto('./#/' + route)
+    const titre = page.getByRole('heading', { name: nom, exact: true })
+    await expect(titre).toBeVisible()
+    const lien = page.getByRole('link', { name: 'Aller au contenu' })
+    await lien.focus()
+    await lien.press('Enter')
+    await expect(page).toHaveURL(new RegExp('#/' + route + '$'))
+    await expect(titre).toBeFocused()
+  }
 })
