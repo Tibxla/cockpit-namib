@@ -1,0 +1,95 @@
+import { describe, expect, it } from 'vitest'
+import { horlogeFixe as clock } from '../ports'
+import {
+  evaluerRapatriement, evaluerVigilance, ouvrirSollicitation, repondreSollicitation,
+  transitionRapatriement, type ReturnInput, type ReturnOrder,
+} from './index'
+
+const minute = 60_000
+const prompts = [0, minute].map(at => ouvrirSollicitation(clock(at)))
+const firstMiss = evaluerVigilance({ prompts }, clock(15_000))
+const secondMiss = evaluerVigilance({ prompts }, clock(75_000))
+const input: ReturnInput = { now: 75_000, order: { status: 'aucun' }, evaluations: [firstMiss, secondMiss], campKm: 2, helipadKm: 3 }
+
+describe('Rapatriement par la mule', () => {
+  it('attend un second indice avant de proposer un ordre', () => {
+    expect(evaluerRapatriement({ ...input, evaluations: [firstMiss] })).toEqual({ status: 'aucun' })
+    expect(evaluerRapatriement({ ...input, now: 0 })).toEqual({ status: 'aucun' })
+  })
+
+  it('propose l’hélisurface après deux tests manqués, même légèrement plus éloignée', () => {
+    expect(evaluerRapatriement(input)).toMatchObject({
+      status: 'propose', proposedAt: 75_000, destination: 'hélisurface', reason: 'Absence de réponse.',
+    })
+    expect(evaluerRapatriement({ ...input, helipadKm: 3.01 })).toMatchObject({ destination: 'camp' })
+  })
+
+  it('exige des observations critiques distinctes, un rafraîchissement ne suffit pas', () => {
+    const repeated = evaluerVigilance({ prompts: prompts.slice(0, 1) }, clock(75_000))
+    expect(evaluerRapatriement({ ...input, evaluations: [firstMiss, repeated] })).toEqual({ status: 'aucun' })
+  })
+
+  it('tient compte de nouveaux relevés de mouvement pour confirmer la persistance', () => {
+    const observations = [minute, 2 * minute].map(at => evaluerVigilance({
+      prompts: prompts.slice(0, 1),
+      motion: { steps: [{ start: at - minute, end: at, steps: 0 }] },
+    }, clock(at)))
+    expect(evaluerRapatriement({ ...input, now: 2 * minute, evaluations: observations }))
+      .toMatchObject({ status: 'propose', reason: 'Vigilance critique persistante.' })
+  })
+
+  it('propose le site le plus proche si la vigilance reste critique malgré une réponse', () => {
+    const history = [100, 100, 100, 1000, null, 1000, 1000].map((delay, i) => {
+      const prompt = ouvrirSollicitation(clock(i * minute))
+      return delay === null ? prompt : repondreSollicitation(prompt, clock(i * minute + delay))
+    })
+    const critical = [5, 6].map(i => evaluerVigilance({ prompts: history }, clock(i * minute + 1000)))
+    expect(critical.map(v => v.level)).toEqual(['critique', 'critique'])
+    const state = { ...input, now: 6 * minute + 1000, evaluations: critical }
+    expect(evaluerRapatriement(state)).toMatchObject({ destination: 'camp', reason: 'Vigilance critique persistante.' })
+    expect(evaluerRapatriement({ ...state, helipadKm: 1.9 })).toMatchObject({ destination: 'hélisurface' })
+    const recovery = evaluerVigilance({ prompts: [] }, clock(5 * minute + 2000))
+    expect(evaluerRapatriement({ ...state, evaluations: [...critical, recovery] })).toEqual({ status: 'aucun' })
+  })
+
+  it.each(['explorateur', 'qg'] as const)('accepte la confirmation du rôle %s puis le trajet', by => {
+    const proposed = evaluerRapatriement(input)
+    const confirmed = transitionRapatriement(proposed, { type: 'confirmer', by }, input.now)
+    expect(confirmed).toMatchObject({ status: 'confirme', confirmedBy: by })
+    const moving = transitionRapatriement(confirmed, { type: 'partir' }, input.now + 1)
+    expect(moving.status).toBe('en route')
+    expect(transitionRapatriement(moving, { type: 'arriver' }, input.now + 2).status).toBe('arrive')
+  })
+
+  it('confirme automatiquement à deux minutes exactement, même sans autre bilan', () => {
+    const order = evaluerRapatriement(input)
+    expect(evaluerRapatriement({ ...input, order, now: input.now + 119_999 })).toBe(order)
+    expect(evaluerRapatriement({ ...input, order, now: input.now + 120_000 }))
+      .toMatchObject({ status: 'confirme', confirmedBy: 'automatique', destination: 'hélisurface' })
+  })
+
+  it('suspend la confirmation automatique quand l’explorateur répond après la proposition', () => {
+    const order = evaluerRapatriement(input)
+    const now = input.now + 120_000
+    expect(evaluerRapatriement({ ...input, order, now, lastExplorerResponseAt: now - 1 })).toBe(order)
+    const answer = repondreSollicitation(ouvrirSollicitation(clock(now - 1000)), clock(now - 500))
+    const updated = evaluerVigilance({ prompts: [...prompts, answer] }, clock(now))
+    expect(evaluerRapatriement({ ...input, order, now, evaluations: [updated] })).toBe(order)
+  })
+
+  it('annule une proposition et ne la réactive pas au prochain bilan', () => {
+    const order = transitionRapatriement(evaluerRapatriement(input), { type: 'annuler' }, input.now)
+    expect(order.status).toBe('annule')
+    expect(evaluerRapatriement({ ...input, order })).toBe(order)
+    expect(() => transitionRapatriement(order, { type: 'confirmer', by: 'qg' }, input.now)).toThrow(RangeError)
+  })
+
+  it('refuse un saut d’étape, une transition antidatée ou postérieure à l’arrivée', () => {
+    const proposed = evaluerRapatriement(input)
+    expect(() => transitionRapatriement(proposed, { type: 'partir' }, input.now)).toThrow(RangeError)
+    expect(() => transitionRapatriement(proposed, { type: 'annuler' }, input.now - 1)).toThrow(RangeError)
+    const arrived: ReturnOrder = { status: 'arrive', destination: 'camp', confirmedBy: 'automatique',
+      at: input.now, proposedAt: 0, reason: 'Vigilance critique persistante.' }
+    expect(() => transitionRapatriement(arrived, { type: 'annuler' }, input.now)).toThrow(RangeError)
+  })
+})
