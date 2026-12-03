@@ -17,15 +17,22 @@ async function matchesIntegrity(body, integrity) {
   return 'sha256-' + btoa(String.fromCharCode(...hash)) === integrity
 }
 
-/** @param {Response} response @param {string} integrity */
-async function canReuse(response, integrity) {
-  if (!response.ok || !integrity) return false
-  try {
-    return await matchesIntegrity(await response.clone().arrayBuffer(), integrity)
-  } catch {
-    // Un corps illisible se récupère sur le réseau comme un fichier manquant.
-    return false
-  }
+// Types servis pour les ressources statiques du build du cockpit.
+const mediaTypes = {
+  html: ['text/html'],
+  js: ['text/javascript', 'application/javascript'],
+  css: ['text/css'],
+  svg: ['image/svg+xml'],
+  json: ['application/json'],
+  webmanifest: ['application/manifest+json', 'application/json'],
+}
+
+/** @param {string} path @param {Response} response */
+function hasUsableType(path, response) {
+  const extension = path.split('.').pop()
+  const header = response.headers.get('Content-Type') ?? ''
+  const type = header.split(';', 1)[0].trim().toLowerCase()
+  return !header.includes(',') && mediaTypes[extension]?.includes(type)
 }
 
 /**
@@ -40,10 +47,15 @@ export async function installPrecache(storage, prefix, version, scope, integrity
   if (existing) sources.unshift(name)
 
   const entries = await Promise.all(Object.entries(integrity).map(async ([path, hash]) => {
-    const request = new Request(new URL(path, scope), { cache: 'reload', integrity: hash })
+    const request = new Request(new URL(path, scope), { cache: 'reload', integrity: hash, redirect: 'error' })
     for (const source of sources) {
-      const response = await storage.match(request, { cacheName: source, ignoreVary: true })
-      if (response && await canReuse(response, hash)) return { request, response, source }
+      try {
+        const response = await storage.match(request, { cacheName: source, ignoreVary: true })
+        if (!hash || !response?.ok || response.redirected || !hasUsableType(path, response)) continue
+        if (await matchesIntegrity(await response.clone().arrayBuffer(), hash)) return { request, response, source }
+      } catch {
+        // Une entrée illisible laisse sa chance au cache suivant, puis au réseau.
+      }
     }
     return { request }
   }))

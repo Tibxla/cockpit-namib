@@ -7,7 +7,16 @@ const prefix = 'cockpit-namib-'
 const oldName = prefix + 'v1'
 const newName = prefix + 'v2'
 
-function setup(files: Record<string, string>, oldFiles: Record<string, string>) {
+function cachedResponse(path: string, body: string) {
+  const type = path.endsWith('.html') ? 'text/html' : 'application/javascript'
+  return new Response(body, { headers: { 'Content-Type': type + '; charset=utf-8' } })
+}
+
+function setup(
+  files: Record<string, string>,
+  oldFiles: Record<string, string>,
+  read: (path: string, body: string, cacheName: string) => Response = cachedResponse,
+) {
   const { integrity } = buildPrecache(new Map(Object.entries(files)
     .map(([path, body]) => [path, new TextEncoder().encode(body)] as const)))
   const old = new Map(Object.entries(oldFiles))
@@ -26,9 +35,12 @@ function setup(files: Record<string, string>, oldFiles: Record<string, string>) 
     keys: async () => [...caches.keys()],
     match: async (request: Request, options: MultiCacheQueryOptions) => {
       expect(options.ignoreVary).toBe(true)
-      const body = caches.get(options.cacheName!)?.get(pathOf(request))
-      // Un en-tête qui annonce la bonne empreinte ne garantit pas l’intégrité du corps.
-      if (body !== undefined) return new Response(body, { headers: { ETag: integrity[pathOf(request)] } })
+      const path = pathOf(request)
+      const body = caches.get(options.cacheName!)?.get(path)
+      if (body === undefined) return
+      const response = read(path, body, options.cacheName!)
+      response.headers.set('ETag', integrity[path])
+      return response
     },
     open: async (name: string) => {
       const target = caches.get(name) ?? new Map<string, string>()
@@ -55,6 +67,38 @@ describe('Installation du précache', () => {
     caches.set(prefix + 'intermediaire', new Map([['index.html', 'périmé']]))
     await install()
     expect(download).not.toHaveBeenCalled()
+    expect(Object.fromEntries(caches.get(newName)!)).toEqual(files)
+  })
+
+  it('remplace une page issue d’une redirection et exige un téléchargement direct', async () => {
+    const { install, download, caches } = setup(files, files, (path, body) => {
+      const response = cachedResponse(path, body)
+      if (path === 'index.html') vi.spyOn(response, 'redirected', 'get').mockReturnValue(true)
+      return response
+    })
+    await install()
+    expect(download.mock.calls.map(([r]) => [r.url, r.redirect])).toEqual([[scope + 'index.html', 'error']])
+    expect(Object.fromEntries(caches.get(newName)!)).toEqual(files)
+  })
+
+  it('retélécharge le module et la feuille de style servis en texte brut', async () => {
+    const assets = { ...files, 'style.css': 'body {}' }
+    const { install, download, caches } = setup(assets, assets, (path, body) =>
+      new Response(body, { headers: { 'Content-Type': path === 'index.html' ? 'text/html' : 'text/plain' } }))
+    await install()
+    expect(download.mock.calls.map(([r]) => r.url).sort()).toEqual([scope + 'cache.js', scope + 'style.css'])
+    expect(Object.fromEntries(caches.get(newName)!)).toEqual(assets)
+  })
+
+  it('essaie le cache suivant après une erreur de lecture et télécharge la seule entrée illisible', async () => {
+    const broken = prefix + 'intermediaire'
+    const { install, download, caches } = setup(files, { 'index.html': 'accueil' }, (path, body, cacheName) => {
+      if (cacheName === broken) throw new DOMException('Lecture impossible', 'UnknownError')
+      return cachedResponse(path, body)
+    })
+    caches.set(broken, new Map(Object.entries(files)))
+    await install()
+    expect(download.mock.calls.map(([r]) => r.url)).toEqual([scope + 'cache.js'])
     expect(Object.fromEntries(caches.get(newName)!)).toEqual(files)
   })
 
