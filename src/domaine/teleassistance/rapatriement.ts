@@ -78,7 +78,7 @@ export function evaluerRapatriement(input: ReturnInput): ReturnOrder {
   if (latestAt !== null) {
     for (let i = history.length - 2; i >= 0; i--) {
       const earlier = history[i]!
-      const earlierAt = criticalObservationAt(earlier, episodeStart, now)
+      const earlierAt = criticalObservationAt(earlier, episodeStart, earlier.at)
       if (earlierAt === null) break
       if (latestAt - earlierAt >= 60_000 && latest.at - earlier.at >= 60_000) {
         persistent = true

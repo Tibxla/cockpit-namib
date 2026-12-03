@@ -38,6 +38,21 @@ describe('Rapatriement par la mule', () => {
       .toMatchObject({ status: 'propose', reason: 'Vigilance critique persistante.' })
   })
 
+  it.each([60, 61])('propose le rapatriement 1 ms après deux bilans critiques espacés de %i s', seconds => {
+    const history = [100, 100, 100, 1000, 1000, 1000].map((delay, i) =>
+      repondreSollicitation(ouvrirSollicitation(clock(i * minute)), clock(i * minute + delay)))
+    const firstAt = 6 * minute
+    const secondAt = firstAt + seconds * 1000
+    const evaluations = [firstAt, secondAt].map(at => evaluerVigilance({
+      prompts: history,
+      motion: { steps: [{ start: at - minute, end: at, steps: 0 }] },
+    }, clock(at)))
+    expect(evaluations.map(v => v.score)).toEqual([40, 40])
+    expect(evaluerRapatriement({ ...input, evaluations, now: secondAt + 1 }))
+      .toMatchObject({ status: 'propose', reason: 'Vigilance critique persistante.' })
+    expect(evaluerRapatriement({ ...input, evaluations, now: secondAt + minute + 1 }).status).toBe('aucun')
+  })
+
   it('propose le site le plus proche si la vigilance reste critique malgré une réponse', () => {
     const history = [100, 100, 100, 1000, null, 1000, 1000].map((delay, i) => {
       const prompt = ouvrirSollicitation(clock(i * minute))
