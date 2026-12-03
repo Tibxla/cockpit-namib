@@ -11,7 +11,7 @@ import { annoncer } from '../alertes'
 import { creerZone, h, icone, pastille } from '../dom'
 import { avecUnite, dureeSortie, heure, nombre, pluriel } from '../format'
 import type { NomIcone } from '../icones'
-import { dureeACouvrir } from '../logique'
+import { dureeACouvrir, temperatureSortie } from '../logique'
 import { ecrireJson, horloge, lireJson } from '../navigateur'
 import { mesure, type MonterEcran } from './types'
 
@@ -63,16 +63,6 @@ export const monterSortie: MonterEcran = (racine, { app, action }) => {
   const rendreVerdict = creerZone(verdictZone)
   const rendreCorps = creerZone(corps)
 
-  function temperatureMeteo(): number | undefined {
-    const meteo = app.store.lire().bulletin?.meteo
-    return meteo?.journaliere[0]?.temperatureMax ?? meteo?.actuelle?.temperatureAir ?? undefined
-  }
-
-  function sortie(): Sortie {
-    const auto = temperatureMeteo()
-    return !p.temperatureManuelle && auto !== undefined ? { ...p.sortie, temperatureMax: Math.round(auto) } : p.sortie
-  }
-
   function modifier(changement: Partial<Preparation>): void {
     p = { ...p, ...changement, valideLe: changement.valideLe ?? null }
     ecrireJson(CLE, p)
@@ -121,13 +111,18 @@ export const monterSortie: MonterEcran = (racine, { app, action }) => {
         : null)
   }
 
+  function prevoirSortie(maintenant: number) {
+    const jours = app.store.lire().bulletin?.meteo.journaliere ?? []
+    const auto = temperatureSortie(jours, maintenant, p.sortie.dureeHeures)
+    const s = p.temperatureManuelle ? p.sortie : { ...p.sortie, temperatureMax: auto }
+    return { s, auto, verdict: verifierPaquetage(s, p.inventaire) }
+  }
+
   function dessiner(): void {
-    const s = sortie()
+    const { s, auto, verdict } = prevoirSortie(horloge.maintenant())
     const requis = paquetageRequis(s)
-    const verdict = verifierPaquetage(s, p.inventaire)
     const bloquants = verdict.manques.filter(m => m.gravite === 'bloquant')
     const conseilles = verdict.manques.filter(m => m.gravite === 'conseillé')
-    const auto = temperatureMeteo()
 
     rendreVerdict(JSON.stringify([verdict, p.valideLe]), () =>
       h('div', { class: 'verdict ton-' + (verdict.pret ? 'bon' : 'danger'), role: 'status' },
@@ -152,11 +147,10 @@ export const monterSortie: MonterEcran = (racine, { app, action }) => {
               h('button', { type: 'button', class: 'pas', 'aria-label': 'Baisser la température prévue', 'data-cle': 'temp-moins', onclick: () => modifier({ temperatureManuelle: true, sortie: { ...s, temperatureMax: (s.temperatureMax ?? 35) - 1 } }) }, icone('moins')),
               h('span', { class: 'reglage-valeur chiffre-grand' }, avecUnite(s.temperatureMax, '°C')),
               h('button', { type: 'button', class: 'pas', 'aria-label': 'Monter la température prévue', 'data-cle': 'temp-plus', onclick: () => modifier({ temperatureManuelle: true, sortie: { ...s, temperatureMax: (s.temperatureMax ?? 35) + 1 } }) }, icone('plus'))),
-            h('p', { class: 'note' }, !p.temperatureManuelle && auto !== undefined
-              ? 'Préremplie avec la météo du jour.'
-              : p.temperatureManuelle && auto !== undefined
-                ? h('button', { type: 'button', class: 'lien-bouton', 'data-cle': 'temp-auto', onclick: () => modifier({ temperatureManuelle: false }) }, 'Reprendre la météo (' + avecUnite(Math.round(auto), '°C') + ')')
-                : 'Météo indisponible : valeur de la sortie type.'))),
+            h('p', { class: 'note' }, p.temperatureManuelle
+              ? h('button', { type: 'button', class: 'lien-bouton', 'data-cle': 'temp-auto', onclick: () => modifier({ temperatureManuelle: false }) },
+                auto === undefined ? 'Reprendre le calcul prudent' : 'Reprendre la météo (' + avecUnite(auto, '°C') + ')')
+              : auto === undefined ? 'Calcul prudent du paquetage. Prévision incomplète pour la sortie.' : 'Maximum prévu au camp pendant la sortie.'))),
         h('section', { class: 'carte', 'aria-labelledby': 'manques-titre' },
           h('h3', { id: 'manques-titre' }, 'Vérification'),
           h('div', { class: 'grille-mesures' },
@@ -184,6 +178,12 @@ export const monterSortie: MonterEcran = (racine, { app, action }) => {
         : p.valideLe ? 'Modifiez la sortie pour en préparer une autre.' : null,
       surClic: () => {
         const maintenant = horloge.maintenant()
+        const controle = prevoirSortie(maintenant).verdict
+        if (!controle.pret) {
+          dessiner()
+          annoncer('Départ bloqué. ' + controle.manques[0]!.message)
+          return
+        }
         modifier({ valideLe: maintenant })
         annoncer('Départ validé à ' + heure(maintenant) + '. Bonne sortie.')
       },

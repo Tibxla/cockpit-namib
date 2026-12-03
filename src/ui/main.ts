@@ -195,6 +195,11 @@ app.qg.store.abonner(({ vue }) => {
 })
 setInterval(majBarres, 1000)
 
+document.querySelector('.evitement')!.addEventListener('click', evenement => {
+  evenement.preventDefault()
+  titre.focus()
+})
+
 window.addEventListener('hashchange', () => {
   afficherEcran()
   titre.focus()

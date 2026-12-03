@@ -4,12 +4,13 @@
  */
 import { h, icone } from '../dom'
 import type { NomIcone } from '../icones'
+import { CLE_ALERTES } from '../mission'
 import { stockage } from '../navigateur'
 import { CLE_VEILLE } from '../veille'
 import type { MonterEcran } from './types'
 
 const CLES_DEMO = [
-  CLE_VEILLE, 'namib.checklists.v2', 'namib.checklists.v1', 'namib.sortie.v1', 'namib.qg.debut',
+  CLE_VEILLE, CLE_ALERTES, 'namib.checklists.v2', 'namib.checklists.v1', 'namib.sortie.v1', 'namib.qg.debut',
   'namib.teleassistance.v1.explorateur', 'namib.teleassistance.v1.qg',
 ]
 

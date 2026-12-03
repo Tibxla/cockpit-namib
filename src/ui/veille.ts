@@ -67,7 +67,7 @@ export interface LiensVeille {
 }
 
 export function creerVeille(store: Store<EtatApp>, son: Son, liens: LiensVeille) {
-  let s = charger(horloge.maintenant())
+  let s: Sauvegarde
   let liaison: ReturnType<typeof creerLiaisonQG> | null = null
   let echantillons: AccelerationSample[] = []
   let dernierEmis: { at: number, payload: StatePayload } | null = null
@@ -134,7 +134,8 @@ export function creerVeille(store: Store<EtatApp>, son: Son, liens: LiensVeille)
       return
     } else if (ordre.status === 'en route') {
       annoncer('La mule part vous chercher. Restez sur place.', true)
-      liens.pasImmediat()
+      // À la reprise, la mission prépare déjà son premier relevé avec le cache météo.
+      if (minuterie !== undefined) liens.pasImmediat()
     } else if (ordre.status === 'annule') {
       annoncer('Rapatriement annulé.')
     }
@@ -142,12 +143,13 @@ export function creerVeille(store: Store<EtatApp>, son: Son, liens: LiensVeille)
 
   function evaluerOrdre(): void {
     const ici = position()
+    const arrivee = s.ordre.status === 'arrive' ? s.ordre.at : null
     const suivant = evaluerRapatriement({
-      order: s.ordre, now: horloge.maintenant(), evaluations: s.evaluations,
+      order: arrivee === null ? s.ordre : { status: 'aucun' }, now: horloge.maintenant(), evaluations: s.evaluations,
       campKm: retourAuCamp(ici).distanceMetres / 1000, helipadKm: retourAuCamp(ici, HELISURFACE).distanceMetres / 1000,
-      lastExplorerResponseAt: s.dernierContact ?? undefined,
+      lastExplorerResponseAt: Math.max(s.dernierContact ?? -Infinity, arrivee ?? -Infinity),
     })
-    if (suivant !== s.ordre && JSON.stringify(suivant) !== JSON.stringify(s.ordre)) changerOrdre(suivant)
+    if (suivant.status !== 'aucun' && suivant !== s.ordre) changerOrdre(suivant)
   }
 
   function evaluer(forcerBilan = false): void {
@@ -207,9 +209,16 @@ export function creerVeille(store: Store<EtatApp>, son: Son, liens: LiensVeille)
 
   return {
     demarrer(): void {
+      s = charger(horloge.maintenant())
       store.maj({ ordre: s.ordre, sollicitation: s.active, dernierContact: s.dernierContact })
       liaison = creerLiaisonQG({ canal: ouvrirCanal(NOM_CANAL), stockage, horloge })
       liaison.abonner(surMessage)
+      // Le dernier message d’ordre peut avoir été écrit pendant la fermeture du cockpit.
+      const dernier = liaison.journal().filter(m => m.payload.type === 'rapatriement').at(-1)
+      if (dernier?.from === 'qg') surMessage(dernier)
+      if (s.ordre.status === 'confirme') {
+        changerOrdre(transitionRapatriement(s.ordre, { type: 'partir' }, Math.max(horloge.maintenant(), s.ordre.at)))
+      }
       mouvement = ecouterMouvement(
         (at, magnitude) => { echantillons.push({ at, magnitude }) },
         statut => store.maj({ mouvement: statut }),
@@ -235,7 +244,7 @@ export function creerVeille(store: Store<EtatApp>, son: Son, liens: LiensVeille)
     simulerBaisse(): void {
       const repondues = s.prompts.filter(p => p.answeredAt !== null)
       const contact = Math.max(
-        s.dernierContact ?? -Infinity, s.ordre.status === 'annule' ? s.ordre.at : -Infinity,
+        s.dernierContact ?? -Infinity, s.ordre.status === 'annule' || s.ordre.status === 'arrive' ? s.ordre.at : -Infinity,
         ...repondues.map(p => p.answeredAt!),
       )
       const injectees = genererBaisse(horloge.maintenant(), Number.isFinite(contact) ? contact : null, repondues.length < 3)

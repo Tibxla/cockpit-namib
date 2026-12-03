@@ -36,8 +36,8 @@ export function creerApplication() {
       demande = true
       prendreRoleExplorateur(() => {
         store.maj({ explorateur: true })
-        veille.demarrer()
         void mission.demarrer()
+        veille.demarrer()
       })
     },
   }

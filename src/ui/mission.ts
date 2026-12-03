@@ -10,11 +10,12 @@ import {
 import { signalerAlerte, type Son } from './alertes'
 import type { EtatApp } from './etat'
 import { heure } from './format'
-import { acquitterAlerte, doitInterrogerMeteo, fusionnerAlertes, INTERVALLE_METEO_MS } from './logique'
-import { fetchHorsLigne, fetchMeteo, horloge, stockage } from './navigateur'
+import { acquitterAlerte, doitInterrogerMeteo, fusionnerAlertes, INTERVALLE_METEO_MS, type EntreeAlerte } from './logique'
+import { ecrireJson, fetchHorsLigne, fetchMeteo, horloge, lireJson, stockage } from './navigateur'
 import type { Store } from './store'
 
 const CLE_REQUETE = 'namib.meteo.derniere-requete'
+export const CLE_ALERTES = 'namib.alertes.v1'
 /** Graine choisie pour qu’aucun serpent aléatoire ne surgisse dans les vingt premières minutes. */
 const GRAINE = 2026
 const PAS_NORMAL_MS = 20_000
@@ -84,11 +85,16 @@ export function creerMission(store: Store<EtatApp>, son: Son, liens: LiensMissio
     return requete
   }
 
+  function enregistrerAlertes(alertes: EntreeAlerte[]): void {
+    ecrireJson(CLE_ALERTES, alertes)
+    store.maj({ alertes })
+  }
+
   function evaluer(): void {
     const { bulletin, capteurs, alertes } = store.lire()
     const evaluees = evaluerAlertes({ horodatage: horloge.maintenant(), meteo: bulletin?.meteo ?? null, capteurs: capteurs ?? undefined })
     const { registre, nouvelles } = fusionnerAlertes(alertes, evaluees)
-    store.maj({ alertes: registre })
+    enregistrerAlertes(registre)
     for (const alerte of nouvelles) {
       signalerAlerte(alerte, son)
       liens.surNouvelleAlerte(alerte)
@@ -115,6 +121,12 @@ export function creerMission(store: Store<EtatApp>, son: Son, liens: LiensMissio
 
   return {
     async demarrer(): Promise<void> {
+      const registre = lireJson<EntreeAlerte[]>(CLE_ALERTES)
+      if (Array.isArray(registre)) {
+        store.maj({ alertes: registre.filter(e => typeof e?.acquittee === 'boolean' &&
+          ['danger', 'attention', 'info'].includes(e.alerte?.gravite) && Number.isFinite(e.alerte.horodatage) &&
+          typeof e.alerte.id === 'string' && typeof e.alerte.titre === 'string' && typeof e.alerte.consigne === 'string') })
+      }
       await lireCache()
       pas()
       void actualiserMeteo('demarrage')
@@ -136,7 +148,7 @@ export function creerMission(store: Store<EtatApp>, son: Son, liens: LiensMissio
         : 'Relevés actualisés.'
     },
     acquitter(id?: string): void {
-      store.maj({ alertes: acquitterAlerte(store.lire().alertes, id) })
+      enregistrerAlertes(acquitterAlerte(store.lire().alertes, id))
     },
   }
 }

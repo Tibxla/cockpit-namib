@@ -1,5 +1,5 @@
 import { expect, test } from '@playwright/test'
-import { intercepterMeteo } from './meteo-fictive.js'
+import { intercepterMeteo, reponseMeteo } from './meteo-fictive.js'
 
 test.use({ serviceWorkers: 'block' })
 test.beforeEach(async ({ context }) => { await intercepterMeteo(context) })
@@ -44,4 +44,49 @@ test('la radio de démonstration bloque le départ jusqu’à ce que le paquetag
   // Une sortie plus longue redemande de vérifier le paquetage.
   await page.getByRole('button', { name: '24 h' }).click()
   await expect(verdict).toContainText('Paquetage incomplet')
+})
+
+test('la sortie hors ligne utilise la prévision du jour au camp et bloque dix litres d’eau', async ({ page }) => {
+  const hier = Date.parse('2026-12-03T10:00:00Z')
+  const meteo = reponseMeteo({ maintenant: hier })
+  meteo.daily.temperature_2m_max = [28, 40]
+  await page.clock.install({ time: hier })
+  await page.route('https://api.open-meteo.com/**', route => route.fulfill({ json: meteo }))
+  await page.goto('./#/cockpit')
+  await expect(page.getByText('En direct')).toBeVisible()
+  await page.route('https://api.open-meteo.com/**', route => route.abort())
+  // Il est encore le 3 en UTC et déjà le 4 au camp.
+  await page.clock.setSystemTime(new Date('2026-12-03T23:00:00Z'))
+  await page.goto('./#/sortie')
+  await page.reload()
+  const cable = page.getByRole('button', { name: 'Câble compatible : Radio' })
+  await cable.click()
+  const retirer = page.getByRole('button', { name: /Retirer un litre/ })
+  await retirer.click()
+  await retirer.click()
+  await expect(page.getByRole('button', { name: 'Valider le départ' })).toBeDisabled()
+  await expect(page.getByRole('group', { name: 'Température maximale prévue' })).toContainText('40')
+  await page.clock.setSystemTime(new Date('2026-12-06T10:00:00Z'))
+  await page.reload()
+  await expect(page.getByRole('group', { name: 'Température maximale prévue' })).toContainText('Calcul prudent')
+  await expect(page.getByRole('button', { name: 'Valider le départ' })).toBeDisabled()
+})
+
+test('valider après la mise en veille du téléphone revérifie la date de départ', async ({ page }) => {
+  const hier = Date.parse('2026-12-03T08:00:00Z')
+  const meteo = reponseMeteo({ maintenant: hier })
+  meteo.daily.temperature_2m_max = [28, 40]
+  await page.clock.install({ time: hier })
+  await page.route('https://api.open-meteo.com/**', route => route.fulfill({ json: meteo }))
+  await page.goto('./#/sortie')
+  await page.getByRole('button', { name: 'Câble compatible : Radio' }).click()
+  const retirer = page.getByRole('button', { name: /Retirer un litre/ })
+  await retirer.click()
+  await retirer.click()
+  const valider = page.getByRole('button', { name: 'Valider le départ' })
+  await expect(valider).toBeEnabled()
+  await page.clock.setSystemTime(new Date('2026-12-04T08:00:00Z'))
+  await valider.click()
+  await expect(page.locator('.verdict')).toContainText('Paquetage incomplet')
+  await expect(page.locator('#annonce-polie')).toContainText('Départ bloqué')
 })

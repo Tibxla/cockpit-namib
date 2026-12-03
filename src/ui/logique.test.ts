@@ -6,7 +6,7 @@ import { evaluerRapatriement, evaluerVigilance, type Message, type ReturnOrder }
 import { isMessage } from '../domaine/teleassistance/messages'
 import {
   aAcquitter, acquitterAlerte, adopterOrdre, alertesEnAttente, dernierOrdre, doitInterrogerMeteo, dureeACouvrir,
-  fusionnerAlertes, genererBaisse, ordreDuQG, tachesCochees,
+  fusionnerAlertes, genererBaisse, ordreDuQG, tachesCochees, temperatureSortie,
 } from './logique'
 
 const T = Date.UTC(2026, 11, 3, 18, 0)
@@ -130,9 +130,27 @@ describe('Lecture du journal par le QG', () => {
     expect(adopterOrdre(propose, recu, T + 20)).toMatchObject({ status: 'en route', at: T + 20 })
     expect(adopterOrdre({ ...propose, status: 'en route', confirmedBy: 'qg' }, recu, T + 20)).toBeNull()
   })
+  it('ne rejoue pas une confirmation après l’arrivée de la même mule', () => {
+    const recu = ordreDuQG(propose, T + 10, false)!
+    const arrive = { ...propose, status: 'arrive', confirmedBy: 'qg', at: T + 50 } as const
+    expect(adopterOrdre(arrive, recu, T + 60)).toBeNull()
+    const nouvelOrdre = ordreDuQG(arrive, T + 70, false)!
+    expect(adopterOrdre(arrive, nouvelOrdre, T + 80)?.status).toBe('en route')
+  })
 })
 
 describe('Check-lists et sortie', () => {
+  it('retient la journée la plus chaude du trajet et exige une couverture de toute sa durée', () => {
+    const mesures = { temperatureMin: null, ventMax: null, codeMeteo: null, indiceUvMax: null }
+    const jours = [
+      { ...mesures, date: '2026-12-03', temperatureMax: 28 },
+      { ...mesures, date: '2026-12-04', temperatureMax: 40 },
+    ]
+    // Départ à 20 h au camp. Quatre heures s’achèvent à minuit.
+    expect(temperatureSortie(jours, T, 4)).toBe(28)
+    expect(temperatureSortie(jours, T, 8)).toBe(40)
+    expect(temperatureSortie(jours, T, 96)).toBeUndefined()
+  })
   it('retrouve les tâches cochées d’un protocole, critiques ou non', () => {
     const bilan = PROTOCOLES.find(p => p.id === 'bilan-matin')!
     let etat = cocherTache(creerEtat(T), bilan, 'sommeil', T)
@@ -147,4 +165,13 @@ describe('Check-lists et sortie', () => {
     const evaluees = evaluerAlertes({ horodatage: T })
     expect(fusionnerAlertes([], evaluees).registre).toHaveLength(evaluees.length)
   })
+})
+
+it('le QG retrouve l’identifiant d’une alerte ouverte avant les 64 derniers messages', () => {
+  const serpent = message('explorateur', 1, T, { type: 'alerte', text: 'Serpent' })
+  const archive = [{ ...message('qg', 66, T + 65, { type: 'accuse', messageId: 'autre' }), priorAlerts: [serpent] }]
+  expect(alertesEnAttente(archive)).toEqual([{ id: serpent.id, texte: 'Serpent', at: T }])
+  expect(alertesEnAttente(archive, T + 1, T + 100)).toEqual([])
+  expect(alertesEnAttente(archive, T, T + 10)).toHaveLength(1)
+  expect(alertesEnAttente([...archive, message('qg', 67, T + 66, { type: 'accuse', messageId: serpent.id })])).toEqual([])
 })

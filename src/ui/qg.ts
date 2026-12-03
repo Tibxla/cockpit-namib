@@ -40,7 +40,7 @@ export function creerServiceQG() {
     const debut = debutDeVeille(maintenant)
     return {
       vue: etatVuParQG(journal, horloge, debut), journal,
-      enAttente: alertesEnAttente(journal.filter(m => m.at >= debut)), ordre: dernierOrdre(journal.filter(m => m.at >= debut)),
+      enAttente: alertesEnAttente(journal, debut, maintenant), ordre: dernierOrdre(journal.filter(m => m.at >= debut && m.at <= maintenant)),
       debut, maintenant,
     }
   }

@@ -4,8 +4,9 @@
  * lecture du journal côté QG. Les règles métier restent dans src/domaine.
  */
 import { avancement, decocherTache, type EtatChecklists, type Protocole } from '../domaine/checklists'
-import type { Alerte, BulletinMeteo, Gravite } from '../domaine/cockpit'
+import type { Alerte, BulletinMeteo, Gravite, PrevisionJour } from '../domaine/cockpit'
 import { transitionRapatriement, type Message, type Prompt, type ReturnOrder } from '../domaine/teleassistance'
+import { expandJournal } from '../domaine/teleassistance/journal'
 
 const RANG: Record<Gravite, number> = { danger: 2, attention: 1, info: 0 }
 
@@ -62,6 +63,23 @@ export function aAcquitter(registre: readonly EntreeAlerte[]): EntreeAlerte[] {
 
 export const INTERVALLE_METEO_MS = 15 * 60_000
 
+/** Maximum des journées traversées au camp (UTC+2). Une journée manquante laisse le domaine appliquer son barème prudent. */
+export function temperatureSortie(jours: readonly PrevisionJour[], depart: number, dureeHeures: number): number | undefined {
+  const heure = 3_600_000
+  const jour = 24 * heure
+  const debutLocal = depart + 2 * heure
+  const premier = Math.floor(debutLocal / jour)
+  const dernier = Math.floor((debutLocal + dureeHeures * heure - 1) / jour)
+  let maximum = -Infinity
+  for (let i = premier; i <= dernier; i++) {
+    const date = new Date(i * jour).toISOString().slice(0, 10)
+    const valeur = jours.find(j => j.date === date)?.temperatureMax
+    if (valeur == null || !Number.isFinite(valeur)) return undefined
+    maximum = Math.max(maximum, valeur)
+  }
+  return Number.isFinite(maximum) ? maximum : undefined
+}
+
 /**
  * Au plus une requête Open-Meteo toutes les 15 minutes. Au démarrage, seulement si
  * le cache manque ou est périmé ; ensuite, quand le bulletin a plus de 15 minutes,
@@ -112,9 +130,10 @@ function chronologique(a: Message, b: Message): number {
 }
 
 /** Alertes de l’explorateur que le QG n’a pas encore accusées, avec leur identifiant. */
-export function alertesEnAttente(journal: readonly Message[]): { id: string, texte: string, at: number }[] {
+export function alertesEnAttente(journal: readonly Message[], debut = -Infinity, fin = Infinity): { id: string, texte: string, at: number }[] {
   const attente = new Map<string, { id: string, texte: string, at: number }>()
-  for (const { id, from, at, payload } of [...journal].sort(chronologique)) {
+  for (const { id, from, at, payload } of expandJournal(journal)) {
+    if (at < debut || at > fin) continue
     if (from === 'explorateur' && payload.type === 'alerte') attente.set(id, { id, texte: payload.text, at })
     if (from === 'qg' && payload.type === 'accuse') attente.delete(payload.messageId)
   }
@@ -148,6 +167,8 @@ export function ordreDuQG(actuel: ReturnOrder, maintenant: number, silencieux: b
 /** Côté explorateur : un ordre confirmé reçu du QG fait partir la mule, sauf si elle est déjà partie. */
 export function adopterOrdre(local: ReturnOrder, recu: ReturnOrder, maintenant: number): ReturnOrder | null {
   if (recu.status !== 'confirme' || local.status === 'confirme' || local.status === 'en route') return null
+  if (local.status !== 'aucun' && (recu.proposedAt < local.proposedAt ||
+    (recu.proposedAt === local.proposedAt && local.status !== 'propose'))) return null
   return transitionRapatriement(recu, { type: 'partir' }, Math.max(maintenant, recu.at))
 }
 
