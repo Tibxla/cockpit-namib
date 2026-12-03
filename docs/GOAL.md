@@ -2,10 +2,12 @@
 
 ## Commande de lancement
 
-Dans une session Claude Code en mode auto (`claude --permission-mode auto`), ouverte à la racine du dépôt :
+Ouvrir une session Claude Code en mode auto (`claude --permission-mode auto`) à la racine du dépôt, puis **taper** la commande ci-dessous. Ne pas la coller : un texte collé arrive comme un message ordinaire et le but n'est pas créé. Nous l'avons constaté le 3 décembre ; pour l'envoyer par tmux, on a dû la taper caractère par caractère. Le but est actif quand l'interface affiche « /goal active ».
+
+Le texte reste court : le détail du travail est dans ce fichier, et la condition de fin est la sortie du vérificateur, car l'évaluateur du but ne lit que ce que Claude affiche.
 
 ```
-/goal Tu es l'orchestrateur de Cockpit Namib. Lis AGENTS.md, docs/GOAL.md, docs/sujet/sujet.md, JOURNAL.md et les issues ouvertes, puis exécute les lots de docs/GOAL.md : délégation à Codex (sous-agent codex:codex-rescue, toujours --wait), lots indépendants en parallèle, revue adverse Codex, fusion par PR. Pose le tag v1-sans-greenskill sur main au plus tard à 00:30, même incomplet. Après chaque fusion : une ligne dans JOURNAL.md, un push, attendre le déploiement Pages, puis lance ./scripts/verifier-goal.sh et affiche sa sortie complète. Le but est atteint quand cette sortie, affichée en entier dans ta réponse, se termine par « GOAL ATTEINT ». Il est aussi atteint si `TZ=Europe/Paris date`, affiché dans ta réponse, montre 07:00 passées le 4 décembre, que main est poussé, la démo en ligne et que JOURNAL.md liste les critères encore KO avec leur raison. Ne modifie jamais scripts/verifier-goal.sh.
+/goal Exécute docs/GOAL.md selon AGENTS.md, tag v1-sans-greenskill posé au plus tard à 00:30. Atteint quand ./scripts/verifier-goal.sh, lancé et affiché en entier dans ta réponse, se termine par « GOAL ATTEINT ». Aussi atteint si TZ=Europe/Paris date, affiché, montre 07:00 passées le 4 décembre, main poussé, démo en ligne et JOURNAL.md listant les critères KO avec leur raison. Ne modifie jamais ce script.
 ```
 
 Ce fichier détaille ce que la commande `/goal` résume. L'orchestrateur le relit à chaque reprise, avec `JOURNAL.md` et les issues ouvertes. La condition de fin est la sortie de `./scripts/verifier-goal.sh`, dont les critères C1 à C9 sont décrits dans le script. **Aucun agent ne modifie ce script.**
