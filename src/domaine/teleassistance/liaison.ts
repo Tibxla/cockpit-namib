@@ -1,6 +1,7 @@
 import type { Horloge, Stockage } from '../ports'
 import { isMessage, type Message, type Payload, type StatePayload } from './messages'
 import type { Actor } from './rapatriement'
+import { compactJournal, expandJournal, type JournalEntry } from './journal'
 
 type Listener = (event: { data: unknown }) => void
 export interface Channel {
@@ -13,21 +14,24 @@ export interface LinkOptions {
   stockage: Stockage
   horloge: Horloge
   role?: Actor // Un rédacteur par rôle, l'explorateur par défaut.
+  /** Fournit une valeur unique par émission, y compris après réouverture. */
+  createId?: () => string
 }
 
-const journalLimit = 64
 const key = (role: Actor) => 'namib.teleassistance.v1.' + role
-function chronological(a: Message, b: Message): number {
-  return a.at - b.at || a.sequence - b.sequence || a.from.localeCompare(b.from)
+
+function browserId(): string {
+  const bytes = crypto.getRandomValues(new Uint8Array(16))
+  return Array.from(bytes, byte => byte.toString(16).padStart(2, '0')).join('')
 }
 
-export function creerLiaisonQG({ canal, stockage, horloge, role = 'explorateur' }: LinkOptions) {
-  let local: Message[] = []
+export function creerLiaisonQG({ canal, stockage, horloge, role = 'explorateur', createId = browserId }: LinkOptions) {
+  let local: JournalEntry[] = []
   let journalError: Error | null = null
   function report(error: unknown) {
     journalError = error instanceof Error ? error : new Error(String(error))
   }
-  function read(role: Actor): Message[] | null {
+  function read(role: Actor): JournalEntry[] | null {
     let json: string | null
     try { json = stockage.lire(key(role)) }
     catch (error) { report(error); return null }
@@ -39,22 +43,30 @@ export function creerLiaisonQG({ canal, stockage, horloge, role = 'explorateur' 
   }
   // Chaque vue écrit dans sa propre clé. Le QG ouvert après une émission
   // retrouve aussi la clé de l'explorateur si le stockage est partagé.
-  function bounded(records: Message[]): Message[] {
-    return [...new Map(records.map(m => [m.id, m])).values()].sort(chronological).slice(-journalLimit)
-  }
-  function journal(): Message[] {
-    return bounded([...(read('explorateur') ?? []), ...(read('qg') ?? []), ...local])
+  function journal(): JournalEntry[] {
+    return compactJournal([...(read('explorateur') ?? []), ...(read('qg') ?? []), ...local])
   }
 
   const subscribers = new Set<(message: Message) => void>()
   let closed = false
   function save(message: Message): boolean {
     const stored = read(role)
-    const known = bounded([...(stored ?? []), ...local])
+    const entries = [...(stored ?? []), ...local]
+    const known = expandJournal(entries)
     if (known.some(row => row.id === message.id)) return false
-    const snapshot = structuredClone(message)
-    local = bounded([...known, snapshot])
-    if (!local.includes(snapshot)) return false
+    const { id, sequence, at, from, payload } = message
+    const snapshot = structuredClone({ id, sequence, at, from, payload })
+    if (snapshot.payload.type === 'accuse') {
+      // Un QG ouvert tardivement peut acquitter une alerte lue dans l’autre clé.
+      const target = snapshot.payload.messageId
+      if (!known.some(row => row.id === target)) {
+        const peer = role === 'qg' ? 'explorateur' : 'qg'
+        const alert = expandJournal(read(peer) ?? []).find(row => row.id === target && row.payload.type === 'alerte')
+        if (alert) entries.push(alert)
+      }
+    }
+    local = compactJournal([...entries, snapshot])
+    if (!expandJournal(local).some(row => row.id === snapshot.id)) return false
     if (stored !== null) {
       try { stockage.ecrire(key(role), JSON.stringify(local)) }
       catch (error) { report(error) }
@@ -72,7 +84,7 @@ export function creerLiaisonQG({ canal, stockage, horloge, role = 'explorateur' 
       if (closed) throw new Error('Liaison fermée.')
       // Le numéro départage les émissions à la même milliseconde et les accusés.
       const sequence = Math.max(0, ...journal().map(m => m.sequence)) + 1
-      const message = { id: role + '-' + sequence, sequence, from: role, at: horloge.maintenant(), payload }
+      const message = { id: role + ':' + createId(), sequence, from: role, at: horloge.maintenant(), payload }
       if (!isMessage(message)) throw new TypeError('Message QG invalide.')
       if (!save(message)) throw new Error('Message trop ancien pour le journal.')
       // Même si le canal échoue, l'envoi reste disponible dans l'export manuel.
@@ -109,7 +121,7 @@ export interface HeadquartersView {
 export function etatVuParQG(journal: readonly Message[], clock: Horloge, startedAt: number): HeadquartersView {
   const now = clock.maintenant()
   if (!Number.isFinite(startedAt) || startedAt > now) throw new RangeError('Début de veille invalide.')
-  const records = journal.filter(m => m.at >= startedAt && m.at <= now).sort(chronological)
+  const records = expandJournal(journal).filter(m => m.at >= startedAt && m.at <= now)
   const incoming = records.filter(m => m.from === 'explorateur')
   const states = incoming.flatMap(m => m.payload.type === 'etat' ? [m.payload] : [])
   const state = states.at(-1) ?? null
@@ -118,12 +130,10 @@ export function etatVuParQG(journal: readonly Message[], clock: Horloge, started
   const last = incoming.at(-1)
   const lastMessageAgeMs = last ? now - last.at : null
   const since = last?.at ?? startedAt
-  const pending = new Map<string, string>()
-  for (const { id, from, payload } of records) {
-    if (from === 'explorateur' && payload.type === 'alerte') pending.set(id, payload.text)
-    if (from === 'qg' && payload.type === 'accuse') pending.delete(payload.messageId)
-  }
-  const alerts = [...pending.values()]
+  const acknowledged = new Set(records.flatMap(m =>
+    m.from === 'qg' && m.payload.type === 'accuse' ? [m.payload.messageId] : []))
+  const alerts = incoming.flatMap(m =>
+    m.payload.type === 'alerte' && !acknowledged.has(m.id) ? [m.payload.text] : [])
   if (vigilance?.level === 'critique') alerts.push('Vigilance critique.')
   else if (vigilance && (vigilance.level === 'en baisse' || vigilance.trend === 'en baisse' ||
     (previous && previous.score - vigilance.score >= 5))) {

@@ -26,7 +26,11 @@ function median(values: readonly number[]): number | null {
   return sorted.length % 2 ? sorted[middle]! : (sorted[middle - 1]! + sorted[middle]!) / 2
 }
 
+export interface ReactionObservation { at: number; delay: number | null }
+export const reactionWindowMs = 15 * 60_000
+
 export interface ReactionStats {
+  recent?: readonly ReactionObservation[]
   medianMs: number | null
   baselineMs: number | null
   differenceMs: number | null
@@ -57,20 +61,27 @@ export function statistiquesReactions(prompts: readonly Prompt[], clock: Horloge
   const answers = closed.filter(entry => entry.delay !== null)
   const baselineMs = answers.length >= 3 ? median(answers.slice(0, 3).map(entry => entry.delay!)) : null
   closed.sort((a, b) => a.at - b.at)
-  const fresh = closed.filter(entry => now - entry.at <= 15 * 60_000)
+  const fresh = closed.filter(entry => now - entry.at <= reactionWindowMs)
   const recent = fresh.slice(-5)
-  const delays = recent.flatMap(entry => entry.delay === null ? [] : [entry.delay])
-  const medianMs = median(delays)
   let consecutiveMisses = 0
   for (let i = fresh.length - 1; i >= 0 && fresh[i]!.delay === null; i--) consecutiveMisses++
+  return {
+    ...reactionScoreInputs(recent, baselineMs),
+    recent: recent.map(({ at, delay }) => ({ at, delay })),
+    consecutiveMisses,
+    penultimateMissAt: consecutiveMisses >= 2 ? fresh.at(-2)!.at : null,
+    lastAnswerAt: answers.reduce<number | null>((latest, entry) => Math.max(latest ?? entry.at, entry.at), null),
+    observedAt: closed.at(-1)?.at ?? null,
+  }
+}
+
+export function reactionScoreInputs(recent: readonly ReactionObservation[], baselineMs: number | null) {
+  const delays = recent.flatMap(entry => entry.delay === null ? [] : [entry.delay])
+  const medianMs = median(delays)
   return {
     medianMs, baselineMs,
     differenceMs: medianMs !== null && baselineMs !== null ? medianMs - baselineMs : null,
     dispersionMs: medianMs === null ? null : median(delays.map(delay => Math.abs(delay - medianMs))),
     missedFraction: recent.length ? (recent.length - delays.length) / recent.length : null,
-    consecutiveMisses,
-    penultimateMissAt: consecutiveMisses >= 2 ? fresh.at(-2)!.at : null,
-    lastAnswerAt: answers.reduce<number | null>((latest, entry) => Math.max(latest ?? entry.at, entry.at), null),
-    observedAt: closed.at(-1)?.at ?? null,
   }
 }

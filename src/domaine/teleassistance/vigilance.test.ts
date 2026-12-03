@@ -58,6 +58,11 @@ describe('Sollicitations de l’explorateur', () => {
 })
 
 describe('Activité', () => {
+  it('limite une variation tardive à sa seconde de couverture', () => {
+    const acceleration = [{ at: 0, magnitude: 10 }, { at: 9900, magnitude: 10 }, { at: 9950, magnitude: 11 }]
+    expect(evaluerActivite({ acceleration }, clock(9950))).toMatchObject({ index: 10, stillMs: 0 })
+  })
+
   it('écarte les absences de capteur, les intervalles périmés et les relevés futurs', () => {
     expect(evaluerActivite({}, end)).toBeNull()
     expect(evaluerActivite({ steps: [steps(90, minute), steps(50, 16 * minute)] }, end)).toBeNull()
@@ -80,6 +85,22 @@ describe('Activité', () => {
     const acceleration = [{ at: 0, magnitude: 9 }, { at: minute, magnitude: 11 }]
     expect(evaluerActivite({ acceleration, steps: [steps(45, minute)] }, clock(minute)))
       .toMatchObject({ source: 'pas', index: 50, cadencePerMinute: 45 })
+  })
+
+  it('prolonge quatre minutes immobiles quand le podomètre confirme zéro pas', () => {
+    const acceleration = Array.from({ length: 25 }, (_, i) => ({ at: 10_000 * i, magnitude: 9.81 }))
+    const now = 4 * minute + 100
+    const motion = { acceleration, steps: [steps(0, now)] }
+    expect(evaluerVigilance({ prompts: [], motion }, clock(now))).toMatchObject({
+      level: 'en baisse', activity: { source: 'pas', stillMs: now, immobile: true },
+    })
+  })
+
+  it('relie les deux capteurs au point de contact et s’arrête à une lacune d’une milliseconde', () => {
+    const acceleration = Array.from({ length: 13 }, (_, i) => ({ at: 10_000 * i, magnitude: 9.81 }))
+    const end = 3 * minute
+    expect(evaluerActivite({ acceleration, steps: [steps(0, end)] }, clock(end))?.stillMs).toBe(end)
+    expect(evaluerActivite({ acceleration, steps: [steps(0, end + 1)] }, clock(end + 1))?.stillMs).toBe(minute)
   })
 
   it('une lacune d’observation interrompt la durée immobile', () => {
