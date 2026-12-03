@@ -80,6 +80,7 @@ Cockpit Namib sert de projet cible au [défi GreenSkill](https://github.com/Tibx
 | PR | Correction | Gain mesuré |
 |---|---|---|
 | [#13](https://github.com/Tibxla/cockpit-namib/pull/13) | Précache incrémental du service worker : les fichiers dont l’empreinte SHA-256 n’a pas changé sont repris de l’ancien cache | 7 → 3 requêtes par mise à jour, 17,5 Ko évités |
+| [#18](https://github.com/Tibxla/cockpit-namib/pull/18) | Suite de #13 : un échec d’installation ne supprime plus le cache actif, réparation hors ligne depuis les copies locales vérifiées, module mal typé refusé (corrige #16) | Gain de #13 inchangé (7 → 3 requêtes) ; 349 tests, 23 parcours |
 
 ## Documentation
 
