@@ -35,16 +35,34 @@ function hasUsableType(path, response) {
   return !header.includes(',') && mediaTypes[extension]?.includes(type)
 }
 
+// Une réparation multiple publie son cache complet par un seul put dans ce cache de référence.
+/** @param {string} name */
+export function publicationCache(name) {
+  return name + '-publication'
+}
+
+/** @param {CacheStorage} storage @param {string} name @param {string} scope */
+export async function activePrecacheName(storage, name, scope) {
+  const pointer = await storage.match(scope, { cacheName: publicationCache(name) })
+  if (pointer) {
+    const target = await pointer.text()
+    if (target.startsWith(name + '-reprise-')) return target
+  }
+  return name
+}
+
 /**
  * @param {CacheStorage} storage @param {string} prefix @param {string} version
  * @param {string} scope @param {Record<string, string>} integrity
  */
 export async function installPrecache(storage, prefix, version, scope, integrity) {
   const name = prefix + version
+  const active = await activePrecacheName(storage, name, scope)
   const names = await storage.keys()
-  const existing = names.includes(name)
-  const sources = names.filter(key => key.startsWith(prefix) && key !== name).reverse()
-  if (existing) sources.unshift(name)
+  const existing = names.includes(active)
+  const sources = names.filter(key =>
+    key.startsWith(prefix) && key !== active && !key.endsWith('-publication')).reverse()
+  if (existing) sources.unshift(active)
 
   const entries = await Promise.all(Object.entries(integrity).map(async ([path, hash]) => {
     const request = new Request(new URL(path, scope), { cache: 'reload', integrity: hash, redirect: 'error' })
@@ -52,26 +70,46 @@ export async function installPrecache(storage, prefix, version, scope, integrity
       try {
         const response = await storage.match(request, { cacheName: source, ignoreVary: true })
         if (!hash || !response?.ok || response.redirected || !hasUsableType(path, response)) continue
-        if (await matchesIntegrity(await response.clone().arrayBuffer(), hash)) return { request, response, source }
+        if (await matchesIntegrity(await response.clone().arrayBuffer(), hash)) {
+          return { path, request, response, source }
+        }
       } catch {
         // Une entrée illisible laisse sa chance au cache suivant, puis au réseau.
       }
     }
-    return { request }
+    return { path, request }
   }))
-  if (existing && entries.every(entry => entry.source === name)) return
 
-  const cache = await storage.open(name)
+  const repairs = entries.filter(entry => entry.source !== active)
+  if (existing && repairs.length === 0) return
+  await Promise.all(repairs.filter(entry => !entry.response).map(async entry => {
+    // fetch vérifie le SRI et refuse les redirections avant de rendre la réponse.
+    const response = await fetch(entry.request)
+    if (!response.ok || !hasUsableType(entry.path, response)) {
+      throw new Error('Réponse inutilisable pour le précache de ' + entry.path)
+    }
+    entry.response = response
+  }))
+
+  if (existing && repairs.length === 1) {
+    const cache = await storage.open(active)
+    await cache.put(repairs[0].request, repairs[0].response)
+    return
+  }
+
+  const publish = existing || active !== name
+  const destination = publish ? name + '-reprise-' + crypto.randomUUID() : name
+  const cache = await storage.open(destination)
+  const publication = publicationCache(name)
   try {
-    // addAll vérifie le SRI et écrit tous les téléchargements en une transaction.
-    const downloads = entries.filter(entry => !entry.response).map(entry => entry.request)
-    if (downloads.length) await cache.addAll(downloads)
-    for (const { request, response, source } of entries) {
-      if (response && source !== name) await cache.put(request, response)
+    for (const { request, response } of entries) await cache.put(request, response)
+    if (publish) {
+      const pointers = await storage.open(publication)
+      await pointers.put(scope, new Response(destination))
     }
   } catch (error) {
-    // Cela nettoie aussi une destination incomplète laissée par un essai interrompu.
-    await storage.delete(name)
+    await storage.delete(destination)
+    if (publish && !names.includes(publication)) await storage.delete(publication)
     throw error
   }
 }
