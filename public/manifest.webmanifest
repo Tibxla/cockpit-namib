@@ -1,0 +1,14 @@
+{
+  "id": "./",
+  "lang": "fr",
+  "name": "Cockpit Namib",
+  "short_name": "Namib",
+  "start_url": "./",
+  "scope": "./",
+  "display": "standalone",
+  "background_color": "#f6f1e7",
+  "theme_color": "#f6f1e7",
+  "icons": [
+    { "src": "icones/namib.svg", "sizes": "any", "type": "image/svg+xml", "purpose": "any" }
+  ]
+}

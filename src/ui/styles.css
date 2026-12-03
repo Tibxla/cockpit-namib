@@ -1,0 +1,87 @@
+:root {
+  color-scheme: light;
+  --fond: #f6f1e7;
+  --texte: #222820;
+  --trait: #736f62;
+  --accent: #86320f;
+  --sur-accent: #fffaf3;
+  font-family: system-ui, sans-serif;
+  background: var(--fond);
+  color: var(--texte);
+}
+
+:root[data-theme="dark"] {
+  color-scheme: dark;
+  --fond: #191d1b;
+  --texte: #f6efdb;
+  --trait: #a7a493;
+  --accent: #ffb387;
+  --sur-accent: #23170f;
+}
+
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme]) {
+    color-scheme: dark;
+    --fond: #191d1b;
+    --texte: #f6efdb;
+    --trait: #a7a493;
+    --accent: #ffb387;
+    --sur-accent: #23170f;
+  }
+}
+
+* { box-sizing: border-box; }
+body { margin: 0; min-height: 100dvh; display: flex; flex-direction: column; }
+header, nav { background: var(--fond); }
+header { border-bottom: 1px solid var(--trait); }
+.entete, main, .navigation {
+  width: min(100%, 70rem);
+  margin-inline: auto;
+  padding-inline: clamp(1rem, 4vw, 3rem);
+}
+.entete { display: flex; align-items: center; gap: .75rem; padding-block: 1rem; }
+h1 { margin: 0; font-size: clamp(1.05rem, 3vw, 1.4rem); line-height: 1.15; }
+button, nav a {
+  font: inherit;
+  font-weight: 650;
+  min-height: 48px;
+  min-width: 48px;
+  color: inherit;
+  border-radius: .4rem;
+}
+button {
+  background: transparent;
+  border: 1px solid var(--trait);
+  padding: .5rem .85rem;
+  margin-inline-start: auto;
+  cursor: pointer;
+}
+main { flex: 1; padding-block: clamp(3rem, 10vh, 7rem); }
+section { max-width: 42rem; }
+h2 { margin: 0; font-size: clamp(2.8rem, 8vw, 5.2rem); line-height: 1.08; letter-spacing: -.035em; }
+p { font-size: clamp(1.1rem, 2.4vw, 1.4rem); line-height: 1.55; margin: 1rem 0 0; }
+nav { position: sticky; bottom: 0; border-top: 1px solid var(--trait); }
+.navigation {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: .4rem;
+  padding-block: .65rem max(.65rem, env(safe-area-inset-bottom));
+}
+nav a {
+  display: grid;
+  place-items: center;
+  text-align: center;
+  text-decoration: none;
+  border: 1px solid var(--trait);
+  padding: .45rem .25rem;
+}
+nav a[aria-current="page"], button[aria-pressed="true"] {
+  background: var(--accent);
+  border-color: var(--accent);
+  color: var(--sur-accent);
+}
+:is(a, button):hover { text-decoration: underline; text-underline-offset: .2em; }
+:focus-visible { outline: 3px solid var(--accent); outline-offset: 2px; }
+@media (min-width: 44rem) {
+  .navigation { grid-template-columns: repeat(6, minmax(0, 1fr)); }
+}
