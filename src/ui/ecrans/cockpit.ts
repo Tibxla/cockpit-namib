@@ -60,7 +60,11 @@ function carteMeteo(meteo: Meteo, source: { libelle: string, ton: 'danger' | 'at
         nombre(Math.min(...meteo.horaire.flatMap(x => x.hygrometrie ?? []))), ' à ',
         nombre(Math.max(...meteo.horaire.flatMap(x => x.hygrometrie ?? []))), ' %.'))
       : null,
-    h('p', { class: 'note' }, 'Source : Open-Meteo, gardée en cache pour le hors ligne.'))
+    h('p', { class: 'note' }, 'Source : ',
+      h('a', { href: 'https://open-meteo.com/', rel: 'noopener' }, 'Open-Meteo.com'),
+      ' (données sous licence ',
+      h('a', { href: 'https://creativecommons.org/licenses/by/4.0/deed.fr', rel: 'noopener' }, 'CC BY 4.0'),
+      '), gardée en cache pour le hors ligne.'))
 }
 
 function cartePosition(capteurs: Capteurs): HTMLElement {

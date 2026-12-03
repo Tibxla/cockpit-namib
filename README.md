@@ -90,4 +90,6 @@ Cockpit Namib sert de projet cible au [défi GreenSkill](https://github.com/Tibx
 
 ## Licence
 
+Les ressources et leurs licences sont détaillées dans `CREDITS.md`.
+
 [Licence MIT](LICENSE)
