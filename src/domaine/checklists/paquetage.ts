@@ -166,15 +166,17 @@ export function verifierPaquetage(trip: Sortie, inventory: Inventaire): Verifica
   // sa charge décroît jusqu’au retour sans s’épuiser avant. Cette répartition
   // est possible si la somme des déficits tient dans l’énergie livrable à temps.
   const availableWh = bankCount * Math.min(bankHours ?? 0, hours) * BANK_WATTS * EFFICIENCY
+  // Tolérance limitée à l’erreur d’arrondi des sommes flottantes.
+  const energyCovered = availableWh + 1e-9 >= neededWh
   if (neededWh > 0) {
     checkQuantity(article('batterie'))
-    if (bankCount > 0 && availableWh < neededWh) {
+    if (bankCount > 0 && !energyCovered) {
       manques.push({ articleId: 'batterie', motif: 'autonomie', gravite: 'bloquant', message: 'Batterie externe : recharge insuffisante avant le retour.' })
     }
   }
   for (const device of deficits) {
     const label = SUPPLIES[device.id][0]
-    const covered = !device.discharged && device.cable && availableWh >= neededWh
+    const covered = !device.discharged && device.cable && energyCovered
     manques.push({
       articleId: device.id, motif: 'autonomie', gravite: covered ? 'conseillé' : 'bloquant',
       message: covered ? `${label} : prévoir une recharge en sortie.` : `${label} : autonomie insuffisante.`,

@@ -94,6 +94,17 @@ describe('Vérification avant départ', () => {
     expect(result.manques).toContainEqual(expect.objectContaining({ articleId: 'batterie', motif: 'autonomie' }))
     expect(verify({ ...devices, batterie: { ...ready.batterie!, quantite: 2 } }, short).pret).toBe(true)
   })
+  it('accepte une recharge qui couvre exactement le besoin malgré l’arrondi flottant', () => {
+    const short = { ...trip, dureeHeures: 2 }
+    const charges = { radio: 6, satellite: 5, gps: 7, frontale: 5 } as const
+    const devices: Partial<Record<ArticleId, StockArticle>> = {}
+    for (const [id, chargePourcent] of Object.entries(charges) as [ArticleId, number][]) {
+      devices[id] = { ...ready[id]!, chargePourcent, cableCompatible: true }
+    }
+    // Besoin de 24 Wh pour 24 Wh livrables en 3 h : la somme flottante dépasse d’un epsilon.
+    expect(verify(devices, short).pret).toBe(true)
+    expect(verify({ ...devices, radio: { ...devices.radio!, chargePourcent: 5 } }, short).pret).toBe(false)
+  })
   it('valide un paquetage complet et chargé', () => {
     expect(verify()).toEqual({ pret: true, manques: [] })
   })
