@@ -108,6 +108,35 @@ describe('Liaison entre l’explorateur et le QG', () => {
   })
 })
 
+it('distingue deux alertes après réouverture malgré une panne du stockage explorateur', () => {
+  const channels = channelPair()
+  const faulty = stockageMemoire()
+  faulty.ecrire = () => { throw new Error('Quota dépassé.') }
+  const options = { canal: channels.explorer, stockage: faulty, horloge: clock(0) }
+  const qg = creerLiaisonQG({ canal: channels.qg, stockage: stockageMemoire(), horloge: clock(0), role: 'qg' })
+  const explorer = creerLiaisonQG(options)
+  const first = explorer.emettre({ type: 'alerte', text: 'Chaleur.' })
+  explorer.fermer()
+  const reopened = creerLiaisonQG(options)
+  const second = reopened.emettre({ type: 'alerte', text: 'Vent.' })
+  expect(second.sequence).toBe(first.sequence)
+  expect(etatVuParQG(qg.journal(), clock(0), 0).alerts).toEqual(['Chaleur.', 'Vent.'])
+  expect(second.id).not.toBe(first.id)
+})
+
+it('acquitte un ancien identifiant et accepte une source d’identifiants injectée', () => {
+  const storage = stockageMemoire()
+  const legacy: Message = { id: 'explorateur-7', from: 'explorateur', at: 0, sequence: 7,
+    payload: { type: 'alerte', text: 'Vent.' } }
+  storage.ecrire('namib.teleassistance.v1.explorateur', JSON.stringify([legacy]))
+  const qg = creerLiaisonQG({ canal: channelPair().qg, stockage: storage, horloge: clock(0),
+    role: 'qg', createId: () => 'essai' })
+  expect(etatVuParQG(qg.journal(), clock(0), 0).alerts).toEqual(['Vent.'])
+  const ack = qg.emettre({ type: 'accuse', messageId: legacy.id })
+  expect(ack).toMatchObject({ id: 'qg:essai', sequence: 8 })
+  expect(etatVuParQG(qg.journal(), clock(0), 0).alerts).toEqual([])
+})
+
 describe('Vue du QG', () => {
   it('signale un silence après quinze minutes même si le QG émet un accusé', () => {
     const { explorer, qg } = stations()
@@ -233,6 +262,46 @@ it('affiche chaque alerte isolée jusqu’à son propre accusé du QG', () => {
   qg.emettre({ type: 'accuse', messageId: heat.id })
   expect(view(0).alerts).toContain('Chaleur critique.')
   expect(view(900_001).alerts).toEqual(['Vent fort.', 'Explorateur silencieux depuis plus de quinze minutes.'])
+})
+
+it('conserve les alertes ouvertes après rotation et réouverture puis retire chacune à son accusé', () => {
+  const channels = channelPair()
+  const horloge = clock(0)
+  const explorer = creerLiaisonQG({ canal: channels.explorer, stockage: stockageMemoire(), horloge })
+  const options = { canal: channels.qg, stockage: stockageMemoire(), horloge, role: 'qg' as const }
+  let qg = creerLiaisonQG(options)
+  const first = explorer.emettre({ type: 'alerte', text: 'Chaleur.' })
+  const second = explorer.emettre({ type: 'alerte', text: 'Vent.' })
+  const rotate = () => { for (let i = 0; i < 64; i++) explorer.emettre(nominal) }
+  const reopen = () => {
+    qg.fermer()
+    qg = creerLiaisonQG(options)
+  }
+  const alerts = () => etatVuParQG(qg.journal(), horloge, 0).alerts
+  rotate()
+  expect(alerts()).toEqual(['Chaleur.', 'Vent.'])
+  reopen()
+  expect(alerts()).toEqual(['Chaleur.', 'Vent.'])
+  qg.emettre({ type: 'accuse', messageId: second.id })
+  rotate()
+  reopen()
+  expect(alerts()).toEqual(['Chaleur.'])
+  qg.emettre({ type: 'accuse', messageId: first.id })
+  expect(alerts()).toEqual([])
+})
+
+it('respecte l’accusé même si la copie explorateur est restée ouverte dans le stockage partagé', () => {
+  const { explorer, qg, channels, storage } = stations(true)
+  const alert = explorer.emettre({ type: 'alerte', text: 'Vent.' })
+  for (let i = 0; i < 64; i++) explorer.emettre(nominal)
+  explorer.fermer()
+  qg.emettre({ type: 'accuse', messageId: alert.id })
+  for (let i = 0; i < 64; i++) qg.emettre({ type: 'rapatriement', order: { status: 'aucun' } })
+  qg.fermer()
+  const horloge = clock(900_001)
+  const reopened = creerLiaisonQG({ canal: channels.qg, stockage: storage, role: 'qg', horloge })
+  const alerts = etatVuParQG(JSON.parse(reopened.exporterJournal()), horloge, 0).alerts
+  expect(alerts).not.toContain('Vent.')
 })
 
 it('conserve le contenu émis si la vue modifie l’objet ou une lecture du journal', () => {

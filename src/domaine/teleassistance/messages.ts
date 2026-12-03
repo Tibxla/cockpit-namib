@@ -87,5 +87,7 @@ function validPayload(value: unknown, from: Actor): boolean {
 export function isMessage(value: unknown): value is Message {
   return record(value) && (value.from === 'explorateur' || value.from === 'qg') &&
     finite(value.at) && finite(value.sequence) && Number.isSafeInteger(value.sequence) && value.sequence > 0 &&
-    value.id === value.from + '-' + value.sequence && validPayload(value.payload, value.from)
+    typeof value.id === 'string' && (value.id === value.from + '-' + value.sequence ||
+      (value.id.startsWith(value.from + ':') && value.id.length > value.from.length + 1)) &&
+    validPayload(value.payload, value.from)
 }
