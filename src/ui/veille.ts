@@ -32,10 +32,22 @@ interface Sauvegarde {
   dernierContact: number | null
 }
 
+let dernierTexteVeille: string | null = null
+let dernierDebutVeille: number | null = null
+
 /** Début de veille partagé avec la vue QG : les messages antérieurs ne comptent pas. */
 export function lireDebutVeille(): number | null {
-  const debut = lireJson<Partial<Sauvegarde>>(CLE_VEILLE)?.debut
-  return typeof debut === 'number' && Number.isFinite(debut) ? debut : null
+  let brut: string | null = null
+  try {
+    brut = stockage.lire(CLE_VEILLE)
+    if (brut === dernierTexteVeille) return dernierDebutVeille
+    const debut = brut === null ? null : JSON.parse(brut)?.debut
+    dernierDebutVeille = typeof debut === 'number' && Number.isFinite(debut) ? debut : null
+  } catch {
+    dernierDebutVeille = null
+  }
+  dernierTexteVeille = brut
+  return dernierDebutVeille
 }
 
 function charger(maintenant: number): Sauvegarde {
