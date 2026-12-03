@@ -21,3 +21,4 @@ Une ligne par événement, horodatée en heure de Paris : lot lancé, fusionné 
 | 3/12 19:28 | Claude | Tag `v1-sans-greenskill` posé et poussé sur main (7d1677b), avant l'échéance de 0 h 30 ; la session GreenSkill est prévenue | Démo vérifiée en ligne sur profil téléphone |
 | 3/12 19:32 | Claude | PR GreenSkill #13 fusionnée (`greenskill/precache-incremental`) : précache incrémental du service worker, 7 → 3 requêtes par mise à jour (17,5 Ko évités), relue et vérifiée localement | 343 tests, 23 parcours e2e |
 | 3/12 19:49 | Claude | Lot 6 fusionné (PR #14) : README du jury, neuf captures mobiles par `npm run captures`, section GreenSkill ; quatre constats de revue corrigés à la main | C6 satisfait |
+| 3/12 19:51 | Claude | Finition fusionnée (PR #15) : `CREDITS.md` et attribution CC BY 4.0 d'Open-Meteo sur l'écran Cockpit ; changement textuel relu sans revue Codex | Vérificateur relancé |
