@@ -110,7 +110,6 @@ describe('Réseau et cache par position', () => {
   it.each([
     ['vent seul', { current: { time: seconds + 10, wind_speed_10m: 18 } }],
     ['observation antérieure', { ...payload, current: { ...payload.current, time: seconds - 900 } }],
-    ['prévisions amputées', { ...payload, hourly: { ...payload.hourly, wind_gusts_10m: [] } }],
   ])('conserve le bulletin exploitable après une régression (%s)', async (_label, partial) => {
     const deps = client()
     const first = await chargerMeteo(deps)
@@ -118,6 +117,32 @@ describe('Réseau et cache par position', () => {
     const expected = { meteo: first.meteo, source: 'cache', ageMs: 10_000 }
     expect(await chargerMeteo({ ...later, fetch: online(partial) })).toMatchObject(expected)
     expect(await chargerMeteo({ ...later, fetch: offline })).toMatchObject(expected)
+  })
+  it('retient une observation fraîche d’orage même si ses prévisions sont amputées', async () => {
+    const deps = client()
+    await chargerMeteo(deps)
+    const later = { ...deps, horloge: horlogeFixe(start + 900_000) }
+    const storm = {
+      ...payload,
+      current: { ...payload.current, time: seconds + 900, weather_code: 95 },
+      daily: { ...payload.daily, uv_index_max: [null] },
+      hourly: { ...payload.hourly, wind_gusts_10m: [] },
+    }
+    const fresh = await chargerMeteo({ ...later, fetch: online(storm) })
+    expect(fresh.source).toBe('reseau')
+    expect(fresh.meteo.actuelle?.codeMeteo).toBe(95)
+    expect((await chargerMeteo({ ...later, fetch: offline })).meteo.actuelle?.codeMeteo).toBe(95)
+  })
+  it('garde le bulletin du camp après des actualisations le long d’une sortie', async () => {
+    const deps = client()
+    await chargerMeteo(deps)
+    for (const [i, metres] of [780, 1_560].entries()) {
+      const position = { latitude: POSITION_CAMP.latitude + metres / 111_320, longitude: POSITION_CAMP.longitude }
+      const json = { ...payload, current: { ...payload.current, time: seconds + 60 * (i + 1) } }
+      await chargerMeteo({ ...deps, fetch: online(json), horloge: horlogeFixe(start + 60_000 * (i + 1)), position })
+    }
+    const back = await chargerMeteo({ ...deps, fetch: offline, horloge: horlogeFixe(start + 600_000) })
+    expect(back.source).toBe('cache')
   })
   it('remplace un cache périmé par une observation partielle datée', async () => {
     const deps = client()

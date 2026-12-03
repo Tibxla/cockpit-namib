@@ -213,16 +213,13 @@ function covers<T extends Conditions | PrevisionJour>(previous: T, next?: T | nu
   return !!next && (Object.keys(previous) as (keyof T)[]).every(key => previous[key] === null || next[key] !== null)
 }
 
-function preservesCoverage(previous: Meteo, next: Meteo, now: number, localDate: string): boolean {
-  if (previous.actuelle && (!next.actuelle || next.actuelle.horodatage < previous.actuelle.horodatage
-    || !covers(previous.actuelle, next.actuelle))) return false
-
-  const hours = new Map(next.horaire.map(h => [h.horodatage, h]))
-  const days = new Map(next.journaliere.map(d => [d.date, d]))
-  return previous.horaire.every(h => h.horodatage + 3_600_000 <= now
-    || (next.actuelle != null && h.horodatage < next.actuelle.horodatage)
-    || covers(h, hours.get(h.horodatage)))
-    && previous.journaliere.every(d => d.date < localDate || covers(d, days.get(d.date)))
+// Une actualisation ne remplace le bulletin valide que si son observation courante
+// est au moins aussi récente et aussi complète. Les prévisions ne bloquent jamais :
+// une prévision incomplète ne doit pas masquer une observation fraîche (orage).
+function preservesCoverage(previous: Meteo, next: Meteo): boolean {
+  if (!previous.actuelle) return true
+  return !!next.actuelle && next.actuelle.horodatage >= previous.actuelle.horodatage
+    && covers(previous.actuelle, next.actuelle)
 }
 
 async function fetchBulletin(fetch: ClientMeteo['fetch'], url: string, delay: number): Promise<unknown> {
@@ -246,6 +243,8 @@ async function fetchBulletin(fetch: ClientMeteo['fetch'], url: string, delay: nu
   }
 }
 
+const POINTS_CACHE_MAX = 6
+
 export async function chargerMeteo({ fetch, stockage, horloge, position = POSITION_CAMP, delaiMs = 5_000 }: ClientMeteo): Promise<BulletinMeteo> {
   const url = construireUrlMeteo(position)
   const started = horloge.maintenant()
@@ -254,11 +253,14 @@ export async function chargerMeteo({ fetch, stockage, horloge, position = POSITI
     const now = horloge.maintenant()
     const result = bulletin(json, 'reseau', started, now)
     const { entries, cached: previous } = readCache(stockage, position, now)
-    const localDate = new Date(now + utcOffset(object(json)) * 1000).toISOString().slice(0, 10)
     if (previous && (previous.entry.saved > started || (!previous.bulletin.perime
-      && !preservesCoverage(previous.bulletin.meteo, result.meteo, now, localDate)))) return previous.bulletin
-    const updated = entries.filter(entry => entry !== previous?.entry)
-    updated.push({ position, saved: started, json })
+      && !preservesCoverage(previous.bulletin.meteo, result.meteo)))) return previous.bulletin
+    // Chaque lieu visité garde son entrée : une actualisation voisine ne déplace pas
+    // le bulletin du camp. Seuls les points les plus récents sont conservés.
+    const samePoint = (entry: { position: Position }) =>
+      entry.position.latitude === position.latitude && entry.position.longitude === position.longitude
+    const updated = [...entries.filter(entry => !samePoint(entry)), { position, saved: started, json }]
+      .slice(-POINTS_CACHE_MAX)
     try {
       stockage.ecrire(cacheKey, JSON.stringify(updated))
     } catch { /* Stockage plein ou inaccessible. */ }
