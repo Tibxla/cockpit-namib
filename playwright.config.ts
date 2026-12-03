@@ -8,7 +8,7 @@ const port = Number(process.env.PORT_E2E ?? 4317)
 const baseURL = `http://localhost:${port}/cockpit-namib/`
 
 export default defineConfig({
-  testDir: 'e2e',
+  projects: [{ testDir: 'e2e' }, { testDir: 'tests/navigateur' }],
   outputDir: 'test-results/',
   reporter: [['list'], ['html', { outputFolder: 'playwright-report/', open: 'never' }]],
   use: { ...devices['Pixel 7'], browserName: 'chromium', baseURL },
