@@ -1,4 +1,4 @@
-import { cacheKey } from './cache.js'
+import { cacheKey, installPrecache } from './cache.js'
 
 // Le build inscrit la version et les empreintes des fichiers en tête du worker publié.
 const prefix = 'cockpit-namib-'
@@ -7,11 +7,7 @@ const scope = self.registration.scope
 
 self.addEventListener('install', (event) => {
   event.waitUntil((async () => {
-    const cache = await caches.open(cacheName)
-    const requests = Object.entries(build.integrity).map(([path, integrity]) =>
-      new Request(new URL(path, scope), { cache: 'reload', integrity }))
-    // addAll est atomique, y compris si un fichier appartient déjà au déploiement suivant.
-    await cache.addAll(requests)
+    await installPrecache(caches, prefix, build.version, scope, build.integrity)
     await self.skipWaiting()
   })())
 })
