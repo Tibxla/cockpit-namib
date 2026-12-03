@@ -2,8 +2,10 @@ import { expect, test } from '@playwright/test'
 import { cp, mkdir, mkdtemp, readFile, rename, rm } from 'node:fs/promises'
 import { join } from 'node:path'
 import { build, preview } from 'vite'
+import { intercepterMeteo } from './meteo-fictive.js'
 
 test('garde la première version hors ligne si le nouveau script manque', async ({ context, page }) => {
+  await intercepterMeteo(context)
   await mkdir('data/tmp', { recursive: true })
   const directory = await mkdtemp('data/tmp/mise-a-jour-')
   const options = { build: { outDir: directory }, logLevel: 'silent' }

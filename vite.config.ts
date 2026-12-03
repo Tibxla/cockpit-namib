@@ -14,6 +14,8 @@ export default defineConfig({
   build: {
     target: 'es2022',
     sourcemap: false,
+    // Un seul fichier JS : le polyfill de préchargement des modules ne sert à rien.
+    modulePreload: { polyfill: false },
     manifest: 'assets-manifest.json',
   },
   test: {

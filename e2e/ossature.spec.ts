@@ -1,4 +1,8 @@
 import { expect, test } from '@playwright/test'
+import { intercepterMeteo } from './meteo-fictive.js'
+
+// Météo fixe : le parcours ne dépend ni du réseau externe ni de la chaleur du jour.
+test.beforeEach(async ({ context }) => { await intercepterMeteo(context) })
 
 test('ouvre les six écrans depuis la navigation du téléphone', async ({ page }) => {
   await page.goto('./')

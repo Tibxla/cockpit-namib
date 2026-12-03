@@ -1,6 +1,11 @@
 import { defineConfig, devices } from '@playwright/test'
 
-const baseURL = 'http://localhost:4317/cockpit-namib/'
+// Les types de Node ne sont pas installés : seule la variable d’environnement est décrite.
+declare const process: { env: Record<string, string | undefined> }
+
+// Port réglable pour faire tourner deux séries de parcours en parallèle sur la même machine.
+const port = Number(process.env.PORT_E2E ?? 4317)
+const baseURL = `http://localhost:${port}/cockpit-namib/`
 
 export default defineConfig({
   testDir: 'e2e',
@@ -8,7 +13,7 @@ export default defineConfig({
   reporter: [['list'], ['html', { outputFolder: 'playwright-report/', open: 'never' }]],
   use: { ...devices['Pixel 7'], browserName: 'chromium', baseURL },
   webServer: {
-    command: 'npm run build && npx vite preview --port 4317 --strictPort',
+    command: `npm run build && npx vite preview --port ${port} --strictPort`,
     url: baseURL,
     reuseExistingServer: false,
   },
